@@ -1,0 +1,122 @@
+import { useRef, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { C, F, R, S, T } from '@/theme';
+import { Icon, type IconName } from './Icon';
+
+/** Botão que encolhe de leve ao tocar (mesmo efeito do protótipo). */
+export function PressScale({ onPress, children, style, disabled, label, role = 'button' }: {
+  onPress?: () => void; children: ReactNode; style?: ViewStyle | ViewStyle[]; disabled?: boolean; label?: string; role?: 'button' | 'tab' | 'link';
+}) {
+  const v = useRef(new Animated.Value(1)).current;
+  const to = (n: number) => Animated.spring(v, { toValue: n, useNativeDriver: false, speed: 40, bounciness: 6 }).start();
+  return (
+    <Pressable onPress={onPress} disabled={disabled} onPressIn={() => to(0.94)} onPressOut={() => to(1)}
+      accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}>
+      <Animated.View style={[style as ViewStyle, { transform: [{ scale: v }] }]}>{children}</Animated.View>
+    </Pressable>
+  );
+}
+
+export function PrimaryButton({ title, onPress, disabled, loading }: { title: string; onPress: () => void; disabled?: boolean; loading?: boolean }) {
+  const off = disabled || loading;
+  return (
+    <PressScale onPress={onPress} disabled={off} label={title} style={[s.primary, off ? s.primaryOff : null] as ViewStyle[]}>
+      {loading ? <ActivityIndicator color={C.ink} /> : <Text style={[s.primaryText, off ? { color: C.muted } : null]}>{title}</Text>}
+    </PressScale>
+  );
+}
+
+export function GhostButton({ title, onPress, danger }: { title: string; onPress: () => void; danger?: boolean }) {
+  return (
+    <PressScale onPress={onPress} label={title} style={s.ghost}>
+      <Text style={[s.ghostText, danger ? { color: C.danger } : null]}>{title}</Text>
+    </PressScale>
+  );
+}
+
+export function Field({ label, hint, error, ...props }: TextInputProps & { label: string; hint?: string; error?: string | null }) {
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={T.label}>{label}</Text>
+      <TextInput placeholderTextColor={C.muted} {...props} accessibilityLabel={label}
+        style={[s.input, props.multiline ? { height: 110, paddingTop: 14, textAlignVertical: 'top' } : null, error ? { borderColor: C.danger, borderWidth: 1.5 } : null]} />
+      {error ? <Text style={[T.small, { color: C.danger }]}>{error}</Text> : hint ? <Text style={T.small}>{hint}</Text> : null}
+    </View>
+  );
+}
+
+export function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  return (
+    <PressScale onPress={onPress} label={label} style={[s.chip, on ? s.chipOn : null] as ViewStyle[]}>
+      <Text style={[s.chipText, on ? { fontFamily: F.bold } : null]}>{label}</Text>
+    </PressScale>
+  );
+}
+
+/** Cabeçalho compacto de aba: ícone + título grande + ação opcional. */
+export function TabHeader({ icon, title, right }: { icon: IconName; title: string; right?: ReactNode }) {
+  return (
+    <View style={s.tabHeader}>
+      <Icon name={icon} size={28} stroke={2.2} />
+      <Text style={[T.tabTitle, { flex: 1 }]} accessibilityRole="header">{title}</Text>
+      {right}
+    </View>
+  );
+}
+
+export function BackHeader({ title, onBack, right }: { title: string; onBack: () => void; right?: ReactNode }) {
+  return (
+    <View style={s.backHeader}>
+      <PressScale onPress={onBack} label="Voltar" style={s.iconBtn}><Icon name="back" size={26} stroke={2.2} /></PressScale>
+      <Text style={[T.title, { flex: 1 }]} accessibilityRole="header">{title}</Text>
+      {right}
+    </View>
+  );
+}
+
+export function Screen({ children, edges = ['top'] as ('top' | 'bottom')[] }: { children: ReactNode; edges?: ('top' | 'bottom')[] }) {
+  return <SafeAreaView edges={edges} style={{ flex: 1, backgroundColor: C.bg }}>{children}</SafeAreaView>;
+}
+
+export function Notice({ icon = 'info', children }: { icon?: IconName; children: ReactNode }) {
+  return (
+    <View style={s.notice}>
+      <Icon name={icon} size={20} color={C.text2} />
+      <Text style={[T.bodyMuted, { flex: 1, fontSize: 14, lineHeight: 20 }]}>{children}</Text>
+    </View>
+  );
+}
+
+/** Tela de módulo ainda não implementado. Diz a verdade em vez de mostrar dados de mentira. */
+export function NotYet({ icon, title, stage, what }: { icon: IconName; title: string; stage: number; what: string }) {
+  return (
+    <Screen>
+      <TabHeader icon={icon} title={title} />
+      <View style={s.notYet}>
+        <View style={s.notYetIcon}><Icon name={icon} size={34} color={C.text2} /></View>
+        <Text style={[T.sheetTitle, { textAlign: 'center' }]}>Ainda não está pronto</Text>
+        <Text style={[T.bodyMuted, { textAlign: 'center' }]}>{what}</Text>
+        <Text style={[T.small, { textAlign: 'center' }]}>Entra na etapa {stage} do desenvolvimento.</Text>
+      </View>
+    </Screen>
+  );
+}
+
+export const s = StyleSheet.create({
+  primary: { height: 54, borderRadius: R.pill, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.xl },
+  primaryOff: { backgroundColor: C.field },
+  primaryText: { fontFamily: F.heavy, fontSize: 16, color: C.ink },
+  ghost: { height: 48, borderRadius: R.pill, backgroundColor: C.field, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.xl },
+  ghostText: { fontFamily: F.bold, fontSize: 16, color: C.ink },
+  input: { height: 50, borderRadius: R.field, backgroundColor: C.field, paddingHorizontal: S.lg, fontFamily: F.regular, fontSize: 16, color: C.ink },
+  chip: { height: 40, paddingHorizontal: S.lg, borderRadius: 20, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, justifyContent: 'center' },
+  chipOn: { backgroundColor: C.yellow, borderColor: C.yellow },
+  chipText: { fontFamily: F.medium, fontSize: 15, color: C.ink },
+  tabHeader: { paddingTop: 14, paddingHorizontal: S.xl, paddingRight: S.lg, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 58 },
+  backHeader: { paddingTop: 10, paddingLeft: 6, paddingRight: S.lg, flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 58 },
+  iconBtn: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  notice: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', padding: 14, borderRadius: R.field, backgroundColor: '#FEFCE8' },
+  notYet: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.x3, gap: 10, paddingBottom: 120 },
+  notYetIcon: { width: 76, height: 76, borderRadius: 38, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+});

@@ -1,0 +1,10 @@
+// Mensagens de erro: dizem o que aconteceu e o que fazer, sem pedir desculpas.
+export function friendlyError(e: unknown): string {
+  const code = (e as { code?: string })?.code ?? '';
+  if (code.includes('network') || code === 'unavailable') return 'Sem conexão. Confira a internet e tente de novo.';
+  if (code === 'permission-denied') return 'O servidor recusou a operação. Confira se o cadastro está completo.';
+  if (code === 'auth/popup-blocked') return 'O navegador bloqueou a janela do Google. Libere pop-ups e tente de novo.';
+  if (code === 'auth/account-exists-with-different-credential') return 'Este e-mail já está ligado a outra forma de login.';
+  const msg = (e as { message?: string })?.message;
+  return msg && !msg.startsWith('Firebase:') ? msg : 'Algo deu errado. Tente de novo.';
+}

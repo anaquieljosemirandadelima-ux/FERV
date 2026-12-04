@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "Perto",
+    "slug": "perto",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.example.perto",
+      "googleServicesFile": "./GoogleService-Info.plist",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Usamos sua localização aproximada para mostrar pessoas perto de você. Os outros veem só a distância aproximada."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#111827",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.example.perto",
+      "googleServicesFile": "./google-services.json"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-image",
+      "@react-native-google-signin/google-signin",
+      "expo-font",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Usamos sua localização aproximada para mostrar pessoas perto de você. Os outros veem só a distância aproximada."
+        }
+      ]
+    ],
+    "scheme": "perto",
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

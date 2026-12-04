@@ -1,0 +1,49 @@
+rules_version = '2';
+// Etapa 1: contas e perfis. Tudo que não está liberado aqui é negado.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    // 18 anos ≈ 6575 dias (arredondado para cima, inclui anos bissextos).
+    function adultBirth(ts) { return ts is timestamp && ts <= request.time - duration.value(6575, 'd') && ts >= request.time - duration.value(36525, 'd'); }
+    function hasAccount() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function strList(v, max) { return v is list && v.size() <= max; }
+    function optNum(v, lo, hi) { return v == null || (v is number && v >= lo && v <= hi); }
+
+    // Dados privados: só a própria pessoa lê. Data de nascimento não muda depois do cadastro.
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['email', 'birthDate', 'adultSelfDeclared', 'termsAcceptedAt', 'createdAt'])
+        && adultBirth(request.resource.data.birthDate)
+        && request.resource.data.adultSelfDeclared == true
+        && request.resource.data.termsAcceptedAt == request.time
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false; // exclusão de conta passa por Cloud Function (etapa 11)
+    }
+
+    // Perfil público: lido por quem tem conta. Escrito só pelo dono, com campos e limites validados.
+    match /profiles/{uid} {
+      function validProfile(d) {
+        return d.keys().hasOnly(['displayName', 'age', 'photoURL', 'bio', 'heightCm', 'weightKg', 'bodyType', 'styles', 'lookingFor', 'interests', 'visible', 'updatedAt'])
+          && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 30
+          && d.age is int && d.age >= 18 && d.age <= 100
+          && (d.photoURL == null || (d.photoURL is string && d.photoURL.size() < 2048))
+          && d.bio is string && d.bio.size() <= 300
+          && optNum(d.heightCm, 120, 230) && optNum(d.weightKg, 35, 250)
+          && (d.bodyType == null || d.bodyType in ['Magro', 'Atlético', 'Normal', 'Parrudo', 'Forte'])
+          && strList(d.styles, 6) && strList(d.lookingFor, 3) && strList(d.interests, 6)
+          && d.visible is bool
+          && d.updatedAt == request.time;
+      }
+      allow read: if hasAccount();
+      // No cadastro o perfil é criado no mesmo lote que users/{uid}; getAfter confere a data de nascimento.
+      allow create: if isOwner(uid) && validProfile(request.resource.data)
+        && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
+      // A idade não pode ser editada pelo app.
+      allow update: if isOwner(uid) && validProfile(request.resource.data) && request.resource.data.age == resource.data.age;
+      allow delete: if false;
+    }
+  }
+}

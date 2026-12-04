@@ -1,0 +1,70 @@
+import { useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useAuth } from '@/context/AuthProvider';
+import { Field, GhostButton, Notice, PrimaryButton, Screen } from '@/components/ui';
+import { Icon } from '@/components/Icon';
+import { checkBirthDate, maskBirthDate } from '@/lib/age';
+import { createAccount, LIMITS } from '@/lib/profile';
+import { signOut } from '@/lib/googleSignIn';
+import { friendlyError } from '@/lib/errors';
+import { C, S, T } from '@/theme';
+
+// Cadastro progressivo depois do primeiro login com Google.
+export default function Cadastro() {
+  const { user, setProfile } = useAuth();
+  const [name, setName] = useState(user?.displayName ?? '');
+  const [birth, setBirth] = useState('');
+  const [agree, setAgree] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const check = checkBirthDate(birth);
+  const birthError = touched && birth.length > 0 && !check.ok ? check.error : null;
+  const canSubmit = name.trim().length > 0 && check.ok && agree && !busy;
+
+  const submit = async () => {
+    setTouched(true);
+    if (!user || !check.ok || !agree || !name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const p = await createAccount({ uid: user.uid, email: user.email, displayName: name, photoURL: user.photoURL, birthDate: check.date });
+      setProfile(p);
+    } catch (e) {
+      setError(friendlyError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Screen edges={['top', 'bottom']}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={st.body} keyboardShouldPersistTaps="handled">
+          <Text style={[T.tabTitle, { fontSize: 30 }]} accessibilityRole="header">Seu perfil</Text>
+          <Text style={T.bodyMuted}>Só mais dois dados para começar. Você pode completar o resto depois.</Text>
+          <Field label="Nome que aparece no perfil" value={name} onChangeText={(t) => setName(t.slice(0, LIMITS.name))} autoComplete="name" maxLength={LIMITS.name} />
+          <Field label="Data de nascimento" placeholder="DD/MM/AAAA" value={birth} keyboardType="number-pad" maxLength={10}
+            onChangeText={(t) => setBirth(maskBirthDate(t))} onBlur={() => setTouched(true)} error={birthError}
+            hint="Não aparece para ninguém. No perfil mostramos só a idade." />
+          <Pressable onPress={() => setAgree(!agree)} style={st.check} accessibilityRole="checkbox" accessibilityState={{ checked: agree }}>
+            <View style={[st.box, agree ? st.boxOn : null]}>{agree && <Icon name="check" size={16} stroke={3} />}</View>
+            <Text style={[T.body, { flex: 1, fontSize: 15, lineHeight: 21 }]}>Tenho 18 anos ou mais e aceito os Termos de Uso e a Política de Privacidade.</Text>
+          </Pressable>
+          <Notice>A data informada é uma declaração sua. A verificação de idade por documento ou selfie entra numa etapa futura.</Notice>
+          {error && <Text style={[T.small, { color: C.danger }]} accessibilityLiveRegion="polite">{error}</Text>}
+          <PrimaryButton title="Criar perfil" onPress={submit} disabled={!canSubmit} loading={busy} />
+          <GhostButton title="Sair e usar outra conta" onPress={() => void signOut()} />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </Screen>
+  );
+}
+
+const st = StyleSheet.create({
+  body: { padding: S.xxl, paddingTop: S.x3, gap: S.lg },
+  check: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', paddingVertical: 4 },
+  box: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: C.borderStrong, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  boxOn: { backgroundColor: C.yellow, borderColor: C.yellow },
+});

@@ -1,0 +1,63 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { auth, firebaseConfigured } from '@/lib/firebase';
+import { loadProfile, type PublicProfile } from '@/lib/profile';
+import { friendlyError } from '@/lib/errors';
+
+export type AuthStatus = 'unconfigured' | 'loading' | 'signedOut' | 'needsSignup' | 'ready' | 'error';
+
+type Ctx = {
+  status: AuthStatus;
+  user: User | null;
+  profile: PublicProfile | null;
+  error: string | null;
+  setProfile: (p: PublicProfile) => void;
+  reload: () => Promise<void>;
+};
+
+const AuthCtx = createContext<Ctx | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [status, setStatus] = useState<AuthStatus>(firebaseConfigured ? 'loading' : 'unconfigured');
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfileState] = useState<PublicProfile | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const resolve = useCallback(async (u: User | null) => {
+    setUser(u);
+    setError(null);
+    if (!u) {
+      setProfileState(null);
+      setStatus('signedOut');
+      return;
+    }
+    setStatus('loading');
+    try {
+      const p = await loadProfile(u.uid);
+      setProfileState(p);
+      setStatus(p ? 'ready' : 'needsSignup');
+    } catch (e) {
+      setError(friendlyError(e));
+      setStatus('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseConfigured) return;
+    return onAuthStateChanged(auth(), (u) => { void resolve(u); });
+  }, [resolve]);
+
+  const value = useMemo<Ctx>(() => ({
+    status, user, profile, error,
+    setProfile: (p) => { setProfileState(p); setStatus('ready'); },
+    reload: () => resolve(firebaseConfigured ? auth().currentUser : null),
+  }), [status, user, profile, error, resolve]);
+
+  return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
+}
+
+export function useAuth() {
+  const v = useContext(AuthCtx);
+  if (!v) throw new Error('useAuth fora do AuthProvider');
+  return v;
+}
