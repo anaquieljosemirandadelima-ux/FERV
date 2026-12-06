@@ -25,25 +25,24 @@ jobs:
               raise SystemExit('Unexpected service account or project')
           print('Dedicated project credential format verified.')
           PY
-      - id: auth
-        uses: google-github-actions/auth@v3
-        with:
-          credentials_json: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
-          project_id: fervo-c7b72
-          token_format: access_token
-          create_credentials_file: false
-          export_environment_variables: false
+      - name: Install Google authentication library
+        run: python3 -m venv "$RUNNER_TEMP/ferv-auth" && "$RUNNER_TEMP/ferv-auth/bin/pip" install --disable-pip-version-check google-auth requests
       - name: Verify access to rules releases (read only)
         env:
-          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          FERV_FIREBASE_RULES_CREDENTIALS: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
         run: |
-          set -euo pipefail
-          file="$(mktemp)"
-          trap 'rm -f "$file"' EXIT
-          curl --silent --show-error --fail-with-body --header "Authorization: Bearer $ACCESS_TOKEN" 'https://firebaserules.googleapis.com/v1/projects/fervo-c7b72/releases?pageSize=10' --output "$file"
-          python3 - "$file" <<'PY'
-          import json,sys
-          result=json.load(open(sys.argv[1]))
+          "$RUNNER_TEMP/ferv-auth/bin/python" - <<'PY'
+          import json, os
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+          credentials = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ['FERV_FIREBASE_RULES_CREDENTIALS']),
+              scopes=['https://www.googleapis.com/auth/cloud-platform'])
+          response = AuthorizedSession(credentials).get(
+              'https://firebaserules.googleapis.com/v1/projects/fervo-c7b72/releases',
+              params={'pageSize':10}, timeout=30)
+          if not response.ok:
+              raise SystemExit('Firebase Rules API returned HTTP ' + str(response.status_code))
           print('Firebase Rules API access verified.')
-          print('Returned releases:', len(result.get('releases', [])))
+          print('Returned releases:', len(response.json().get('releases', [])))
           PY
