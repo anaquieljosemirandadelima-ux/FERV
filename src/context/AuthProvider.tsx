@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { auth, firebaseConfigured } from '@/lib/firebase';
 import { loadProfile, type PublicProfile } from '@/lib/profile';
@@ -23,7 +23,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfileState] = useState<PublicProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const generation = useRef(0);
   const resolve = useCallback(async (u: User | null) => {
+    const current = ++generation.current;
     setUser(u);
     setError(null);
     if (!u) {
@@ -34,9 +36,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('loading');
     try {
       const p = await loadProfile(u.uid);
+      if (current !== generation.current) return;
       setProfileState(p);
       setStatus(p ? 'ready' : 'needsSignup');
     } catch (e) {
+      if (current !== generation.current) return;
       setError(friendlyError(e));
       setStatus('error');
     }
@@ -44,13 +48,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!firebaseConfigured) return;
-    return onAuthStateChanged(auth(), (u) => { void resolve(u); });
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = onAuthStateChanged(auth(), (u) => { void resolve(u); }, (e) => {
+        ++generation.current;
+        setError(friendlyError(e));
+        setStatus('error');
+      });
+    } catch (e) {
+      setError(friendlyError(e));
+      setStatus('error');
+    }
+    return () => { ++generation.current; unsubscribe?.(); };
   }, [resolve]);
 
   const value = useMemo<Ctx>(() => ({
     status, user, profile, error,
     setProfile: (p) => { setProfileState(p); setStatus('ready'); },
-    reload: () => resolve(firebaseConfigured ? auth().currentUser : null),
+    reload: async () => {
+      try { await resolve(firebaseConfigured ? auth().currentUser : null); }
+      catch (e) { setError(friendlyError(e)); setStatus('error'); }
+    },
   }), [status, user, profile, error, resolve]);
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;

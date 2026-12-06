@@ -2,7 +2,7 @@
   "expo": {
     "name": "FERV",
     "slug": "perto",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -24,7 +24,7 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.fervo.app",
       "googleServicesFile": "./config/firebase/android/google-services.json",
-      "versionCode": 3
+      "versionCode": 4
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -42,7 +42,10 @@
         }
       ]
     ],
-    "scheme": "perto",
+    "scheme": [
+      "ferv",
+      "perto"
+    ],
     "experiments": {
       "typedRoutes": true
     }

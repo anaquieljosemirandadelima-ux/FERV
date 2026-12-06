@@ -28,7 +28,7 @@ export default function Entrar() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <BackHeader title="" onBack={() => router.back()} />
+      <BackHeader title="" onBack={() => router.canGoBack() ? router.back() : router.replace('/(auth)/boas-vindas')} />
       <View style={st.body}>
         <View style={st.top}>
           <LogoTile size={96} />

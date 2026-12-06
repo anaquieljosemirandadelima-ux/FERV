@@ -28,7 +28,7 @@ export default function EditarPerfil() {
     try {
       await saveProfile(user.uid, f);
       setProfile({ ...profile, ...f, displayName: f.displayName.trim() });
-      router.back();
+      router.canGoBack() ? router.back() : router.replace('/(tabs)/perfil');
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -38,7 +38,7 @@ export default function EditarPerfil() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <BackHeader title="Editar perfil" onBack={() => router.back()} />
+      <BackHeader title="Editar perfil" onBack={() => router.canGoBack() ? router.back() : router.replace('/(tabs)/perfil')} />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView contentContainerStyle={st.body} keyboardShouldPersistTaps="handled">
           <Field label="Nome" value={f.displayName} maxLength={LIMITS.name} onChangeText={(t) => setF({ ...f, displayName: t })} />

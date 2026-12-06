@@ -57,7 +57,10 @@ export function parseOptionalInt(text: string): number | null {
 }
 
 export async function loadProfile(uid: string): Promise<PublicProfile | null> {
+  const account = await getDoc(doc(db(), 'users', uid));
+  if (!account.exists()) return null;
   const snap = await getDoc(doc(db(), 'profiles', uid));
+  if (!snap.exists()) throw new Error('Sua conta existe, mas o perfil está incompleto. Procure o suporte para recuperar o cadastro.');
   return snap.exists() ? (snap.data() as PublicProfile) : null;
 }
 

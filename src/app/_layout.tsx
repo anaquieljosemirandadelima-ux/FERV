@@ -8,6 +8,8 @@ import { LogoTile } from '@/components/Logo';
 import { GhostButton, Notice } from '@/components/ui';
 import { C, T } from '@/theme';
 
+export const unstable_settings = { anchor: 'index' };
+
 function Gate() {
   const { status, error, reload } = useAuth();
   const path = usePathname();
@@ -37,6 +39,8 @@ function Gate() {
 
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+      <Stack.Screen name="index" />
+      <Stack.Screen name="+not-found" />
       <Stack.Protected guard={status === 'signedOut'}>
         <Stack.Screen name="(auth)" />
       </Stack.Protected>
@@ -60,8 +64,8 @@ function Center({ children }: { children: React.ReactNode }) {
 }
 
 export default function Root() {
-  const [loaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold });
-  if (!loaded) return null;
+  const [loaded, fontError] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold });
+  if (!loaded && !fontError) return <Center><ActivityIndicator color={C.ink} /></Center>;
   return (
     <SafeAreaProvider>
       <AuthProvider>

@@ -6,6 +6,9 @@ on:
     paths:
       - '.github/workflows/android-apk.yml'
       - 'config/firebase/android/google-services.json'
+      - 'src/**'
+      - '__tests__/**'
+      - 'app.json'
 permissions:
   contents: read
 jobs:
@@ -87,6 +90,10 @@ jobs:
           print('Firebase package, Android OAuth and permanent signing certificate match.')
           PY
       - run: npm ci
+      - name: Unit and component tests
+        run: npm test -- --runInBand
+      - name: TypeScript check
+        run: npm run typecheck
       - name: Generate Android icon from official FERV logo
         run: |
           if ! command -v rsvg-convert >/dev/null; then
