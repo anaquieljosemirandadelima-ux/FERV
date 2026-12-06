@@ -126,3 +126,39 @@ test('ocultar perfil exige remover a descoberta no mesmo lote',async()=>{
  await assertSucceeds(batch.commit());
  await assertFails(setDoc(doc(a,'discoveries','ana'),{geohash:'7pk3x',updatedAt:serverTimestamp()}));
 });
+
+test('envelopes somente em contato aceito, por participantes não bloqueados, sem campos de texto livre',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));await signup('caio',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore(),c=env.authenticatedContext('caio').firestore();
+ const req=doc(a,'requests','ana:bia');
+ await assertSucceeds(setDoc(req,{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ const message=(db,id)=>doc(db,'requests','ana:bia','messages',id);
+ const envelope=()=>({senderId:'ana',format:'ferv-e2ee-envelope-v1',ciphertext:'A'.repeat(64),createdAt:serverTimestamp()});
+ await assertFails(setDoc(message(a,'pending'),envelope()));
+ await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(message(a,'valid'),envelope()));
+ await assertFails(setDoc(message(a,'plaintext'),{...envelope(),text:'dados privados'}));
+ await assertFails(setDoc(message(b,'forged'),envelope()));
+ await assertFails(setDoc(message(c,'outsider'),{...envelope(),senderId:'caio'}));
+ await assertSucceeds(getDoc(message(b,'valid')));
+ await assertFails(getDoc(message(c,'valid')));
+ await assertSucceeds(getDocs(query(collection(b,'requests','ana:bia','messages'),limit(100))));
+ await assertFails(getDocs(collection(b,'requests','ana:bia','messages')));
+ await assertFails(updateDoc(message(a,'valid'),{ciphertext:'B'.repeat(64)}));
+ await assertFails(deleteDoc(message(a,'valid')));
+ await assertSucceeds(setDoc(doc(a,'users','ana','blocks','bia'),{createdAt:serverTimestamp()}));
+ await assertFails(setDoc(message(a,'blocked'),envelope()));
+ await assertFails(getDoc(message(b,'valid')));
+});
+test('preferências de conversa são privadas e restritas a contatos aceitos',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));await signup('caio',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore(),c=env.authenticatedContext('caio').firestore();
+ await assertSucceeds(setDoc(doc(a,'requests','ana:bia'),{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ const prefs=(db,uid)=>doc(db,'users',uid,'conversationPreferences','ana:bia');
+ const data=()=>({muted:true,archived:false,updatedAt:serverTimestamp()});
+ await assertFails(setDoc(prefs(a,'ana'),data()));
+ await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(prefs(a,'ana'),data()));
+ await assertFails(getDoc(prefs(b,'ana')));
+ await assertFails(setDoc(prefs(c,'caio'),data()));
+});

@@ -132,5 +132,44 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
       allow read, update, delete: if false;
     }
+
+    // Base de transporte de envelopes criptografados. O cliente de chat permanece desabilitado
+    // até a integração e homologação do protocolo de criptografia e das chaves do dispositivo.
+    match /requests/{requestId}/messages/{messageId} {
+      function acceptedContact() {
+        let contact = get(/databases/$(database)/documents/requests/$(requestId)).data;
+        return hasAccount() && contact.status == 'accepted'
+          && (contact.from == request.auth.uid || contact.to == request.auth.uid)
+          && notBlocked(contact.from,contact.to);
+      }
+      function validEnvelope(d) {
+        return d.keys().hasOnly(['senderId','format','ciphertext','createdAt'])
+          && d.senderId == request.auth.uid
+          && d.format == 'ferv-e2ee-envelope-v1'
+          && d.ciphertext is string && d.ciphertext.size() >= 32 && d.ciphertext.size() <= 48000
+          && d.ciphertext.matches('^[A-Za-z0-9+/=_-]+$')
+          && d.createdAt == request.time;
+      }
+      allow get: if acceptedContact();
+      allow list: if acceptedContact() && request.query.limit <= 100;
+      allow create: if acceptedContact() && validEnvelope(request.resource.data);
+      allow update, delete: if false;
+    }
+    // Configuração particular do participante. Não modifica a conversa para a outra conta.
+    match /users/{uid}/conversationPreferences/{requestId} {
+      function ownContact() {
+        let contact = get(/databases/$(database)/documents/requests/$(requestId)).data;
+        return isOwner(uid) && hasAccount() && contact.status == 'accepted'
+          && (contact.from == uid || contact.to == uid);
+      }
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create, update: if ownContact()
+        && request.resource.data.keys().hasOnly(['muted','archived','updatedAt'])
+        && request.resource.data.muted is bool
+        && request.resource.data.archived is bool
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid);
+    }
   }
 }
