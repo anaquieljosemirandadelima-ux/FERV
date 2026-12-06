@@ -1,0 +1,49 @@
+name: FERV - verificar acesso Firebase
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/firebase-access.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check dedicated service account
+        env:
+          FERV_FIREBASE_RULES_CREDENTIALS: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          raw = os.environ.get('FERV_FIREBASE_RULES_CREDENTIALS')
+          if not raw:
+              raise SystemExit('Missing repository secret FERV_FIREBASE_RULES_CREDENTIALS')
+          c = json.loads(raw)
+          if c.get('type') != 'service_account' or c.get('project_id') != 'fervo-c7b72' or c.get('client_email') != 'ferv-deploy@fervo-c7b72.iam.gserviceaccount.com' or not c.get('private_key'):
+              raise SystemExit('Unexpected service account or project')
+          print('Dedicated project credential format verified.')
+          PY
+      - id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
+          project_id: fervo-c7b72
+          token_format: access_token
+          create_credentials_file: false
+          export_environment_variables: false
+      - name: Verify access to rules releases (read only)
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          set -euo pipefail
+          file="$(mktemp)"
+          trap 'rm -f "$file"' EXIT
+          curl --silent --show-error --fail-with-body --header "Authorization: Bearer $ACCESS_TOKEN" 'https://firebaserules.googleapis.com/v1/projects/fervo-c7b72/releases?pageSize=10' --output "$file"
+          python3 - "$file" <<'PY'
+          import json,sys
+          result=json.load(open(sys.argv[1]))
+          print('Firebase Rules API access verified.')
+          print('Returned releases:', len(result.get('releases', [])))
+          PY
