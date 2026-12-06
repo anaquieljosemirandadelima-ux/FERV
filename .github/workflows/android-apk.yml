@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/android-apk.yml'
+      - 'config/firebase/android/google-services.json'
 permissions:
   contents: read
 jobs:
@@ -32,27 +33,59 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Verify Firebase and Android Google Sign-In configuration
+      - name: Validate Firebase configuration against permanent Android signing key
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FERV_ANDROID_SIGNING: ${{ secrets.FERV_ANDROID_SIGNING }}
         run: |
-          node <<'NODE'
-          const fs = require('fs');
-          const env = process.env;
-          const keys = ['API_KEY','AUTH_DOMAIN','PROJECT_ID','STORAGE_BUCKET','MESSAGING_SENDER_ID','APP_ID'];
-          if (keys.some(k => !env['EXPO_PUBLIC_FIREBASE_' + k])) throw new Error('Firebase client configuration incomplete.');
-          if (!env.GOOGLE_SERVICES_JSON) throw new Error('Missing GOOGLE_SERVICES_JSON: register the Android app in the existing Firebase project, then configure the GitHub Actions secret.');
-          const cfg = JSON.parse(env.GOOGLE_SERVICES_JSON);
-          const app = JSON.parse(fs.readFileSync('app.json', 'utf8'));
-          if (cfg.project_info?.project_id !== env.EXPO_PUBLIC_FIREBASE_PROJECT_ID) throw new Error('Android Firebase project mismatch.');
-          const client = cfg.client?.find(c => c.client_info?.android_client_info?.package_name === app.expo.android.package);
-          if (!client) throw new Error('No Firebase Android client for the application package.');
-          const webId = env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || client.oauth_client?.find(c => c.client_type === 3)?.client_id;
-          if (!webId || !webId.endsWith('.apps.googleusercontent.com')) throw new Error('Missing Google OAuth Web client ID.');
-          const sha1 = '5e8f16062ea3cd2c4a0d547876baa6f38cabf625';
-          if (!client.oauth_client?.some(c => c.client_type === 1 && c.android_info?.certificate_hash?.toLowerCase() === sha1)) throw new Error('Android OAuth client for the current test signing certificate is missing.');
-          fs.appendFileSync(env.GITHUB_ENV, 'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=' + webId + '\n');
-          NODE
+          python3 <<'PY'
+          import os, json, base64, hashlib, tempfile, subprocess
+          from pathlib import Path
+          env = os.environ
+          if not env.get('FERV_ANDROID_SIGNING'):
+              raise SystemExit('Configure the FERV_ANDROID_SIGNING repository secret with the owner-controlled keystore.')
+          signing = json.loads(env['FERV_ANDROID_SIGNING'])
+          with tempfile.TemporaryDirectory() as tmp:
+              key = Path(tmp)/'signing.p12'
+              key.write_bytes(base64.b64decode(signing['keystore_base64'], validate=True))
+              cert = subprocess.check_output(['keytool','-exportcert','-alias',signing['alias'],'-keystore',str(key),'-storepass:env','FERV_KEY_PASSWORD'],env=dict(env,FERV_KEY_PASSWORD=signing['password']))
+          sha1 = hashlib.sha1(cert).hexdigest()
+          sha256 = hashlib.sha256(cert).hexdigest()
+          config_file = Path('config/firebase/android/google-services.json')
+          if env.get('GOOGLE_SERVICES_JSON'):
+              config_file.write_text(env['GOOGLE_SERVICES_JSON'])
+          cfg = json.loads(config_file.read_text())
+          app = json.loads(Path('app.json').read_text())
+          package = app['expo']['android']['package']
+          if cfg['project_info']['project_id'] != 'fervo-c7b72' or package != 'com.fervo.app':
+              raise SystemExit('Firebase project or Android package mismatch.')
+          client = next((c for c in cfg['client'] if c['client_info']['android_client_info']['package_name'] == package), None)
+          if not client:
+              raise SystemExit('No matching Android Firebase client.')
+          oauth = client.get('oauth_client',[])
+          web_id = next((c['client_id'] for c in oauth if c['client_type']==3), None)
+          if not web_id:
+              raise SystemExit('Google web OAuth client missing.')
+          if not any(c['client_type']==1 and c.get('android_info',{}).get('certificate_hash','').replace(':','').lower()==sha1 for c in oauth):
+              raise SystemExit('Register this signing SHA-1 in Firebase and download updated google-services.json: '+sha1)
+          project = cfg['project_info']
+          values = {
+              'EXPO_PUBLIC_FIREBASE_API_KEY': env.get('EXPO_PUBLIC_FIREBASE_API_KEY') or client['api_key'][0]['current_key'],
+              'EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN': project['project_id']+'.firebaseapp.com',
+              'EXPO_PUBLIC_FIREBASE_PROJECT_ID': project['project_id'],
+              'EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET': project['storage_bucket'],
+              'EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID': project['project_number'],
+              'EXPO_PUBLIC_FIREBASE_APP_ID': client['client_info']['mobilesdk_app_id'],
+              'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID': web_id,
+              'FERV_SIGNER_SHA1': sha1,
+              'FERV_SIGNER_SHA256': sha256,
+          }
+          with open(env['GITHUB_ENV'],'a') as f:
+              for k,v in values.items():
+                  if not v or '\n' in v or '\r' in v: raise SystemExit('Invalid config: '+k)
+                  f.write(k+'='+v+'\n')
+          print('Firebase package, Android OAuth and permanent signing certificate match.')
+          PY
       - run: npm ci
       - name: Generate Android icon from official FERV logo
         run: |
@@ -78,42 +111,43 @@ jobs:
           render('assets/android-icon-foreground.png', 560, yellow)
           render('assets/android-icon-monochrome.png', 560, '#FFFFFF')
           PY
-      - name: Prepare Android test build
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+      - name: Prepare Android release build
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
-          fi
           node <<'NODE'
           const fs = require('fs');
           const config = JSON.parse(fs.readFileSync('app.json', 'utf8'));
-          config.expo.name = 'FERV';
-          config.expo.android.versionCode = 3;
           delete config.expo.android.adaptiveIcon.backgroundImage;
-          if (!fs.existsSync('google-services.json')) {
-            delete config.expo.android.googleServicesFile;
-            console.log('::warning::Firebase native configuration absent: APK is for testing only.');
-          }
           fs.writeFileSync('app.json', JSON.stringify(config, null, 2));
           NODE
-          if [ -z "$EXPO_PUBLIC_FIREBASE_API_KEY" ] || [ -z "$EXPO_PUBLIC_FIREBASE_PROJECT_ID" ] || [ -z "$EXPO_PUBLIC_FIREBASE_APP_ID" ] || [ -z "$EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID" ]; then
-            echo "::warning::Firebase/Google configuration incomplete; authentication is not verified."
-          fi
           npx expo prebuild --platform android --no-install
       - name: Build standalone Android APK (ARM64)
         working-directory: android
         run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
-      - name: Collect APK
+      - name: Sign APK with permanent owner key
+        env:
+          FERV_ANDROID_SIGNING: ${{ secrets.FERV_ANDROID_SIGNING }}
         run: |
           mkdir -p apk
-          cp android/app/build/outputs/apk/release/app-release.apk apk/FERV.apk
+          python3 <<'PY'
+          import os,json,base64,tempfile,subprocess
+          from pathlib import Path
+          env=os.environ
+          s=json.loads(env['FERV_ANDROID_SIGNING'])
+          tools=sorted((Path(env['ANDROID_HOME'])/'build-tools').glob('*/apksigner'),key=lambda p:tuple(int(x) for x in p.parent.name.split('-')[0].split('.')))
+          with tempfile.TemporaryDirectory() as tmp:
+              p=Path(tmp)/'signing.p12'
+              p.write_bytes(base64.b64decode(s['keystore_base64'],validate=True))
+              subprocess.run([str(tools[-1]),'sign','--ks',str(p),'--ks-key-alias',s['alias'],'--ks-pass','env:FERV_KEY_PASSWORD','--key-pass','env:FERV_KEY_PASSWORD','--out','apk/FERV.apk','android/app/build/outputs/apk/release/app-release.apk'],env=dict(env,FERV_KEY_PASSWORD=s['password']),check=True)
+          PY
       - name: Verify signed installable APK and launcher metadata
         run: |
           set -euo pipefail
           tools_dir="$(find "${ANDROID_HOME:?}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
-          "$tools_dir/apksigner" verify --verbose --print-certs apk/FERV.apk
+          "$tools_dir/apksigner" verify --verbose --print-certs apk/FERV.apk | tee apk/signing.txt
+          grep -qi "certificate SHA-1 digest: $FERV_SIGNER_SHA1" apk/signing.txt
+          grep -qi "certificate SHA-256 digest: $FERV_SIGNER_SHA256" apk/signing.txt
           "$tools_dir/aapt" dump badging apk/FERV.apk | tee apk/badging.txt
+          grep -q "package: name='com.fervo.app'" apk/badging.txt
           grep -q "application-label:'FERV'" apk/badging.txt
           grep -q "native-code:.*arm64-v8a" apk/badging.txt
           unzip -tq apk/FERV.apk
