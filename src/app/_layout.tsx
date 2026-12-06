@@ -1,5 +1,8 @@
 import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useState } from 'react';
+import { signOut } from '@/lib/googleSignIn';
+import { friendlyError } from '@/lib/errors';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
@@ -12,6 +15,8 @@ export const unstable_settings = { anchor: 'index' };
 
 function Gate() {
   const { status, error, reload } = useAuth();
+  const [exitError,setExitError]=useState<string|null>(null);
+  const [exiting,setExiting]=useState(false);
   const path = usePathname();
   const devPreview = __DEV__ && path.startsWith('/dev');
 
@@ -32,7 +37,9 @@ function Gate() {
       <Center>
         <Text style={[T.sheetTitle, { textAlign: 'center' }]}>Não foi possível carregar sua conta</Text>
         <Text style={[T.bodyMuted, { textAlign: 'center', marginVertical: 12 }]}>{error}</Text>
-        <GhostButton title="Tentar de novo" onPress={() => void reload()} />
+        <GhostButton title="Tentar de novo" onPress={() => {setExitError(null);void reload();}} />
+        {!exiting?<GhostButton title="Sair e usar outra conta" onPress={()=>{setExiting(true);setExitError(null);void signOut().then(()=>reload()).catch(e=>setExitError(friendlyError(e))).finally(()=>setExiting(false));}}/>:<ActivityIndicator color={C.ink}/>}
+        {exitError?<Text style={[T.small,{color:C.danger}]}>{exitError}</Text>:null}
       </Center>
     );
   }

@@ -5,8 +5,15 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
-    // 18 anos ≈ 6575 dias (arredondado para cima, inclui anos bissextos).
-    function adultBirth(ts) { return ts is timestamp && ts <= request.time - duration.value(6575, 'd') && ts >= request.time - duration.value(36525, 'd'); }
+    // Idade de calendário UTC, igual ao cálculo no aplicativo. Sem aproximação por dias.
+    function ageAt(ts) {
+      return request.time.year() - ts.year() -
+        ((request.time.month() < ts.month() ||
+         (request.time.month() == ts.month() && request.time.day() < ts.day())) ? 1 : 0);
+    }
+    function adultBirth(ts) {
+      return ts is timestamp && ts <= request.time && ageAt(ts) >= 18 && ageAt(ts) <= 100;
+    }
     function hasAccount() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
     function notBlocked(a,b) {
       return !exists(/databases/$(database)/documents/users/$(a)/blocks/$(b))
@@ -45,7 +52,8 @@ service cloud.firestore {
       allow list: if false;
       // No cadastro o perfil é criado no mesmo lote que users/{uid}; getAfter confere a data de nascimento.
       allow create: if isOwner(uid) && validProfile(request.resource.data)
-        && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
+        && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate)
+        && request.resource.data.age == ageAt(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
       // A idade não pode ser editada pelo app.
       allow update: if isOwner(uid) && validProfile(request.resource.data) && request.resource.data.age == resource.data.age
         && (request.resource.data.visible == true || !existsAfter(/databases/$(database)/documents/discoveries/$(uid)));

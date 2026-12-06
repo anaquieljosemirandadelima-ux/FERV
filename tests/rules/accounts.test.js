@@ -5,7 +5,7 @@ const { readFileSync } = require('fs');
 const path = require('path');
 
 let env;
-const years = (n) => Timestamp.fromDate(new Date(Date.now() - n * 365.25 * 24 * 3600 * 1000));
+const years = (n) => { const d=new Date(); d.setUTCFullYear(d.getUTCFullYear()-n); d.setUTCHours(0,0,0,0); return Timestamp.fromDate(d); };
 const profile = (age = 25) => ({ displayName: 'Ana', age, photoURL: null, bio: '', heightCm: null, weightKg: null, bodyType: null, styles: [], lookingFor: [], interests: [], visible: true, updatedAt: serverTimestamp() });
 const userDoc = (birth) => ({ email: 'a@x.com', birthDate: birth, adultSelfDeclared: true, termsAcceptedAt: serverTimestamp(), createdAt: serverTimestamp() });
 
@@ -184,4 +184,17 @@ test('álbuns privados e autorizações temporárias, revogáveis e sem acesso d
  await assertSucceeds(updateDoc(album(a),{archived:true,updatedAt:serverTimestamp()}));
  await assertFails(getDoc(album(b)));
  await assertFails(updateDoc(album(a),{archived:false,updatedAt:serverTimestamp()}));
+});
+
+test('idade de perfil deve corresponder à data declarada; cadastro atômico',async()=>{
+ await assertFails(signup('ana',years(25),99));
+ const db=env.authenticatedContext('ana').firestore();
+ await assertSucceeds(getDoc(doc(db,'users','ana')));
+ expect((await getDoc(doc(db,'users','ana'))).exists()).toBe(false);
+ await assertSucceeds(signup('ana',years(25),25));
+});
+test('aniversário de 18 anos aceito; véspera recusada',async()=>{
+ await assertSucceeds(signup('ana',years(18),18));
+ const tomorrow=new Date(years(18).toMillis()+86400000);
+ await assertFails(signup('bia',Timestamp.fromDate(tomorrow),18));
 });

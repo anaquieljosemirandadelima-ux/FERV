@@ -27,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const resolve = useCallback(async (u: User | null) => {
     const current = ++generation.current;
     setUser(u);
+    setProfileState(null);
     setError(null);
     if (!u) {
       setProfileState(null);
@@ -36,7 +37,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('loading');
     try {
       const p = await loadProfile(u.uid);
-      if (current !== generation.current) return;
+      if (current !== generation.current || auth().currentUser?.uid !== u.uid) return;
       setProfileState(p);
       setStatus(p ? 'ready' : 'needsSignup');
     } catch (e) {
@@ -64,9 +65,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ctx>(() => ({
     status, user, profile, error,
-    setProfile: (p) => { setProfileState(p); setStatus('ready'); },
+    setProfile: (p) => {
+      if(!user || auth().currentUser?.uid!==user.uid)return;
+      setProfileState(p); setStatus('ready');
+    },
     reload: async () => {
-      try { await resolve(firebaseConfigured ? auth().currentUser : null); }
+      try { if(!firebaseConfigured){setStatus('unconfigured');return;} await auth().authStateReady(); await resolve(auth().currentUser); }
       catch (e) { setError(friendlyError(e)); setStatus('error'); }
     },
   }), [status, user, profile, error, resolve]);

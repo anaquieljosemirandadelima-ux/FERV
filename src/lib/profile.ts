@@ -1,4 +1,4 @@
-import { doc, getDoc, serverTimestamp, setDoc, Timestamp, writeBatch } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, Timestamp, runTransaction } from 'firebase/firestore';
 import { db } from './firebase';
 import { ageOn } from './age';
 
@@ -68,17 +68,13 @@ type SignupInput = { uid: string; email: string | null; displayName: string; pho
 
 /** Cria users/{uid} e profiles/{uid} juntos. As regras do Firestore conferem os 18 anos de novo no servidor. */
 export async function createAccount(input: SignupInput) {
-  const batch = writeBatch(db());
-  batch.set(doc(db(), 'users', input.uid), {
-    email: input.email,
-    birthDate: Timestamp.fromDate(input.birthDate),
-    adultSelfDeclared: true,
-    termsAcceptedAt: serverTimestamp(),
-    createdAt: serverTimestamp(),
-  });
+  const displayName = input.displayName.trim();
+  const age=ageOn(input.birthDate);
+  if(!displayName||displayName.length>LIMITS.name)throw new Error('Informe um nome válido de até 30 caracteres.');
+  if(!Number.isFinite(input.birthDate.getTime())||age<18||age>100||input.birthDate.getTime()>Date.now())throw new Error('Informe uma data de nascimento válida para maiores de 18 anos.');
   const profile: PublicProfile = {
-    displayName: input.displayName.trim().slice(0, LIMITS.name),
-    age: ageOn(input.birthDate),
+    displayName,
+    age,
     photoURL: input.photoURL,
     bio: '',
     heightCm: null,
@@ -89,9 +85,20 @@ export async function createAccount(input: SignupInput) {
     interests: [],
     visible: true,
   };
-  batch.set(doc(db(), 'profiles', input.uid), { ...profile, updatedAt: serverTimestamp() });
-  await batch.commit();
-  return profile;
+  const store=db();
+  return runTransaction(store,async tx=>{
+    const accountRef=doc(store,'users',input.uid),profileRef=doc(store,'profiles',input.uid);
+    const account=await tx.get(accountRef);
+    // Não consultar perfil inexistente antes do cadastro, compatível com as regras antigas.
+    if(account.exists()){
+      const existing=await tx.get(profileRef);
+      if(existing.exists())return existing.data() as PublicProfile;
+      throw new Error('Cadastro anterior incompleto. Procure o suporte.');
+    }
+    tx.set(accountRef,{email:input.email,birthDate:Timestamp.fromDate(input.birthDate),adultSelfDeclared:true,termsAcceptedAt:serverTimestamp(),createdAt:serverTimestamp()});
+    tx.set(profileRef,{...profile,updatedAt:serverTimestamp()});
+    return profile;
+  });
 }
 
 export async function saveProfile(uid: string, edit: ProfileEdit) {

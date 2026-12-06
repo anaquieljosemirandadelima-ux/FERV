@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { LogoTile } from '@/components/Logo';
@@ -13,7 +13,10 @@ export default function Entrar() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const lock=useRef(false);
   const go = async () => {
+    if(lock.current)return;
+    lock.current=true;
     setBusy(true);
     setError(null);
     try {
@@ -22,6 +25,7 @@ export default function Entrar() {
     } catch (e) {
       setError(friendlyError(e));
     } finally {
+      lock.current=false;
       setBusy(false);
     }
   };

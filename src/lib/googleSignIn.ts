@@ -1,30 +1,32 @@
 import { GoogleAuthProvider, signInWithCredential, signOut as fbSignOut } from 'firebase/auth';
 import { GoogleSignin, isSuccessResponse } from '@react-native-google-signin/google-signin';
+import { Platform } from 'react-native';
 import { auth } from './firebase';
-
-// Android e iOS: Google Sign-In nativo e depois credencial no Firebase.
-// Precisa de uma versão de desenvolvimento (não funciona no Expo Go).
 let configured = false;
+let pending: Promise<boolean> | null = null;
 function setup() {
-  if (configured) return;
-  GoogleSignin.configure({ webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID });
-  configured = true;
+ if(configured)return;
+ const webClientId=process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+ if(!webClientId)throw new Error('Login Google não configurado nesta versão.');
+ GoogleSignin.configure({webClientId});
+ configured=true;
 }
-
-/** Devolve false se a pessoa cancelou. Lança erro em qualquer outra falha. */
-export async function signInWithGoogle(): Promise<boolean> {
-  setup();
-  await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-  const res = await GoogleSignin.signIn();
-  if (!isSuccessResponse(res)) return false;
-  const idToken = res.data.idToken;
-  if (!idToken) throw new Error('O Google não devolveu o token de acesso. Confira o webClientId no .env.');
-  await signInWithCredential(auth(), GoogleAuthProvider.credential(idToken));
-  return true;
+async function signIn():Promise<boolean>{
+ setup();
+ if(Platform.OS==='android')await GoogleSignin.hasPlayServices({showPlayServicesUpdateDialog:true});
+ const res=await GoogleSignin.signIn();
+ if(!isSuccessResponse(res))return false;
+ if(!res.data.idToken)throw new Error('O Google não retornou um token válido.');
+ await signInWithCredential(auth(),GoogleAuthProvider.credential(res.data.idToken));
+ return true;
 }
-
-export async function signOut() {
-  setup();
-  try { await GoogleSignin.signOut(); } catch { /* sessão do Google já encerrada */ }
-  await fbSignOut(auth());
+export function signInWithGoogle():Promise<boolean>{
+ if(pending)return pending;
+ pending=signIn().finally(()=>{pending=null;});
+ return pending;
+}
+export async function signOut(){
+ // A sessão Firebase é a fonte de autorização. Não manter sessão aberta se o Google falhar.
+ await fbSignOut(auth());
+ try{setup();await GoogleSignin.signOut();}catch{/* Conta Google já desconectada. */}
 }
