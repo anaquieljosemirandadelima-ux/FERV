@@ -171,5 +171,50 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
       allow delete: if isOwner(uid);
     }
+
+    // Catálogo privado de álbuns. Ainda não autoriza nenhum upload de mídia.
+    function hasAlbumGrant(albumId,owner) {
+      let grant = get(/databases/$(database)/documents/albumShares/$(owner + ':' + albumId + ':' + request.auth.uid)).data;
+      return grant.owner == owner && grant.albumId == albumId
+        && grant.viewer == request.auth.uid && grant.expiresAt > request.time
+        && notBlocked(owner,request.auth.uid);
+    }
+    match /albums/{albumId} {
+      function validAlbum(d) {
+        return d.keys().hasOnly(['owner','title','archived','createdAt','updatedAt'])
+          && d.owner == request.auth.uid
+          && d.title is string && d.title.size() > 0 && d.title.size() <= 60
+          && d.archived is bool && d.createdAt is timestamp && d.updatedAt == request.time;
+      }
+      allow get: if hasAccount() && (resource.data.owner == request.auth.uid
+        || (resource.data.archived == false && hasAlbumGrant(albumId,resource.data.owner)));
+      allow list: if hasAccount() && resource.data.owner == request.auth.uid && request.query.limit <= 100;
+      allow create: if hasAccount() && validAlbum(request.resource.data)
+        && request.resource.data.createdAt == request.time && request.resource.data.archived == false;
+      allow update: if hasAccount() && resource.data.owner == request.auth.uid
+        && validAlbum(request.resource.data)
+        && resource.data.archived == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','archived','updatedAt']);
+      allow delete: if false;
+    }
+    match /albumShares/{shareId} {
+      function validShare(d) {
+        let album = get(/databases/$(database)/documents/albums/$(d.albumId)).data;
+        return hasAccount() && d.keys().hasOnly(['owner','albumId','viewer','expiresAt','createdAt'])
+          && d.owner == request.auth.uid && d.albumId is string && d.viewer is string
+          && d.viewer != d.owner && shareId == d.owner + ':' + d.albumId + ':' + d.viewer
+          && album.owner == d.owner && album.archived == false
+          && targetVisible(d.viewer) && notBlocked(d.owner,d.viewer)
+          && d.createdAt == request.time && d.expiresAt is timestamp
+          && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(30,'d');
+      }
+      allow get: if hasAccount() && (resource.data.owner == request.auth.uid || resource.data.viewer == request.auth.uid);
+      allow list: if hasAccount() && (resource.data.owner == request.auth.uid || resource.data.viewer == request.auth.uid)
+        && request.query.limit <= 100;
+      allow create: if validShare(request.resource.data);
+      allow update: if resource.data.owner == request.auth.uid && validShare(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt','createdAt']);
+      allow delete: if hasAccount() && resource.data.owner == request.auth.uid;
+    }
   }
 }

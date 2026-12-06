@@ -162,3 +162,26 @@ test('preferências de conversa são privadas e restritas a contatos aceitos',as
  await assertFails(getDoc(prefs(b,'ana')));
  await assertFails(setDoc(prefs(c,'caio'),data()));
 });
+
+test('álbuns privados e autorizações temporárias, revogáveis e sem acesso de terceiros',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));await signup('caio',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore(),c=env.authenticatedContext('caio').firestore();
+ const album=db=>doc(db,'albums','al1'),share=db=>doc(db,'albumShares','ana:al1:bia');
+ await assertSucceeds(setDoc(album(a),{owner:'ana',title:'Privado',archived:false,createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(album(b)));
+ const grant=()=>({owner:'ana',albumId:'al1',viewer:'bia',expiresAt:Timestamp.fromMillis(Date.now()+3600000),createdAt:serverTimestamp()});
+ await assertFails(setDoc(share(c),grant()));
+ await assertFails(setDoc(share(a),{...grant(),expiresAt:Timestamp.fromMillis(Date.now()-1000)}));
+ await assertSucceeds(setDoc(share(a),grant()));
+ await assertSucceeds(getDoc(album(b)));
+ await assertFails(getDoc(album(c)));
+ await assertFails(updateDoc(album(b),{title:'Novo',updatedAt:serverTimestamp()}));
+ await assertSucceeds(getDocs(query(collection(b,'albumShares'),where('viewer','==','bia'),limit(100))));
+ await assertFails(deleteDoc(share(b)));
+ await assertSucceeds(deleteDoc(share(a)));
+ await assertFails(getDoc(album(b)));
+ await assertSucceeds(setDoc(share(a),grant()));
+ await assertSucceeds(updateDoc(album(a),{archived:true,updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(album(b)));
+ await assertFails(updateDoc(album(a),{archived:false,updatedAt:serverTimestamp()}));
+});
