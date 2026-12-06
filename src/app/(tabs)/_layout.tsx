@@ -4,7 +4,6 @@ import { TabBar, TABS } from '@/components/TabBar';
 export default function TabsLayout() {
   return (
     <Tabs
-      initialRouteName="perto"
       screenOptions={{ headerShown: false, animation: 'shift' }}
       tabBar={(props) => (
         <TabBar
