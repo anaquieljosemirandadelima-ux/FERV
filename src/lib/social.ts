@@ -1,0 +1,57 @@
+import { collection, deleteDoc, doc, endAt, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, updateDoc, where, type Timestamp } from 'firebase/firestore';
+import { geohashForLocation } from 'geofire-common';
+import { db } from './firebase';
+import { cellCenter, distanceKm, queryBounds, type LatLng } from './geo';
+import type { PublicProfile } from './profile';
+
+export const RADII = [10,25,50] as const;
+const HASH = /^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$/;
+export type Nearby = { uid:string; profile:PublicProfile; km:number };
+export type Relation = { id:string; from:string; to:string; createdAt?:Timestamp; status?:'pending'|'accepted'|'declined' };
+export type Kind = 'likes'|'requests';
+export const discoveryCell = (pos:LatLng) => geohashForLocation(pos,5);
+export const coarseDistance = (km:number) => km < 5 ? 'Até 5 km' : 'Cerca de '+Math.ceil(km/5)*5+' km';
+export function relationId(from:string,to:string) {
+  if(!from || !to || from===to || from.includes(':') || to.includes(':')) throw new Error('Contato inválido.');
+  return from+':'+to;
+}
+export async function readProfile(uid:string) {
+  const s=await getDoc(doc(db(),'profiles',uid));return s.exists()?s.data() as PublicProfile:null;
+}
+export async function readDiscovery(uid:string) {
+  const s=await getDoc(doc(db(),'discoveries',uid));const h=s.data()?.geohash;
+  return typeof h==='string'&&HASH.test(h)?h:null;
+}
+export async function enableDiscovery(uid:string,pos:LatLng) {
+  const geohash=discoveryCell(pos);
+  await setDoc(doc(db(),'discoveries',uid),{geohash,updatedAt:serverTimestamp()});return geohash;
+}
+export async function disableDiscovery(uid:string) {await deleteDoc(doc(db(),'discoveries',uid));}
+export async function findNearby(uid:string,hash:string,radius:number):Promise<Nearby[]> {
+  if(!HASH.test(hash)||!RADII.some(r=>r===radius))throw new Error('Filtro inválido.');
+  const center=cellCenter(hash);
+  const bounds=queryBounds(center,radius+5);
+  const ranges=[...new Map(bounds.map(([a,b])=>[a.slice(0,5)+':'+b.slice(0,5),[a.slice(0,5),b.slice(0,5)+'~']])).values()];
+  const snapshots=await Promise.all(ranges.map(([a,b])=>getDocs(query(collection(db(),'discoveries'),orderBy('geohash'),startAt(a),endAt(b),limit(100)))));
+  const candidates=new Map<string,number>();
+  for(const s of snapshots)for(const item of s.docs){
+    const d=item.data();if(item.id===uid||typeof d.geohash!=='string'||!HASH.test(d.geohash))continue;
+    const time=d.updatedAt?.toMillis?.();
+    if(typeof time!=='number'||Date.now()-time>7*86400000)continue;
+    const km=distanceKm(center,cellCenter(d.geohash));if(km<=radius)candidates.set(item.id,km);
+  }
+  const rows=await Promise.all([...candidates].sort((a,b)=>a[1]-b[1]).slice(0,50).map(async([id,km])=>{
+    try{const profile=await readProfile(id);return profile?.visible?{uid:id,profile,km}:null;}
+    catch(e){if((e as {code?:string}).code==='permission-denied')return null;throw e;}
+  }));
+  return rows.filter((row):row is Nearby=>row!==null);
+}
+export function watchRelations(kind:Kind,uid:string,field:'from'|'to',onData:(rows:Relation[])=>void,onError:(e:Error)=>void){
+  return onSnapshot(query(collection(db(),kind),where(field,'==',uid),limit(100)),s=>onData(s.docs.map(d=>({...d.data(),id:d.id} as Relation))),onError);
+}
+export async function sendLike(from:string,to:string){await setDoc(doc(db(),'likes',relationId(from,to)),{from,to,createdAt:serverTimestamp()});}
+export async function removeLike(from:string,to:string){await deleteDoc(doc(db(),'likes',relationId(from,to)));}
+export async function sendRequest(from:string,to:string){await setDoc(doc(db(),'requests',relationId(from,to)),{from,to,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
+export async function respond(id:string,status:'accepted'|'declined'){await updateDoc(doc(db(),'requests',id),{status,updatedAt:serverTimestamp()});}
+export async function cancelRequest(id:string){await deleteDoc(doc(db(),'requests',id));}
+export function mutual(sent:Relation[],received:Relation[]){const ids=new Set(received.map(r=>r.from));return sent.filter(r=>ids.has(r.to));}
