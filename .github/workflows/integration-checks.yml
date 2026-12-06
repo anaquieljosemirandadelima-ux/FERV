@@ -1,0 +1,30 @@
+name: FERV integration checks
+on:
+  push:
+    branches: [ferv-integracao]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm test -- --runInBand
+      - run: npm run typecheck
+      - name: Install rule test dependencies
+        run: npm install --prefix tests/rules --no-audit --no-fund
+      - name: Firestore emulator rules tests (no production access)
+        run: npx --yes --package firebase-tools firebase emulators:exec --only firestore --project demo-ferv --config firebase.json "cd tests/rules && npx jest --runInBand"

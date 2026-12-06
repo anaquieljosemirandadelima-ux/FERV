@@ -37,13 +37,60 @@ service cloud.firestore {
           && d.visible is bool
           && d.updatedAt == request.time;
       }
-      allow read: if hasAccount();
+      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true);
+      allow list: if false;
       // No cadastro o perfil é criado no mesmo lote que users/{uid}; getAfter confere a data de nascimento.
       allow create: if isOwner(uid) && validProfile(request.resource.data)
         && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
       // A idade não pode ser editada pelo app.
       allow update: if isOwner(uid) && validProfile(request.resource.data) && request.resource.data.age == resource.data.age;
       allow delete: if false;
+    }
+
+    // Descoberta opt-in: somente geohash reduzido, sem coordenadas.
+    match /discoveries/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if hasAccount() && request.query.limit <= 100;
+      allow create, update: if isOwner(uid) && hasAccount()
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true
+        && request.resource.data.keys().hasOnly(['geohash','updatedAt'])
+        && request.resource.data.geohash is string
+        && request.resource.data.geohash.matches('^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$')
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid);
+    }
+    function targetVisible(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true;
+    }
+    function validRelation(id,d) {
+      return hasAccount() && d.from == request.auth.uid && d.to is string
+        && d.from != d.to && id == d.from + ':' + d.to
+        && targetVisible(d.to) && d.createdAt == request.time;
+    }
+    function relationParty(d) {
+      return hasAccount() && (d.from == request.auth.uid || d.to == request.auth.uid);
+    }
+    match /likes/{id} {
+      allow get: if relationParty(resource.data);
+      allow list: if relationParty(resource.data) && request.query.limit <= 100;
+      allow create: if validRelation(id,request.resource.data)
+        && request.resource.data.keys().hasOnly(['from','to','createdAt']);
+      allow update: if false;
+      allow delete: if hasAccount() && resource.data.from == request.auth.uid;
+    }
+    match /requests/{id} {
+      allow get: if relationParty(resource.data);
+      allow list: if relationParty(resource.data) && request.query.limit <= 100;
+      allow create: if validRelation(id,request.resource.data)
+        && request.resource.data.keys().hasOnly(['from','to','status','createdAt','updatedAt'])
+        && request.resource.data.status == 'pending' && request.resource.data.updatedAt == request.time;
+      allow update: if hasAccount() && resource.data.to == request.auth.uid
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+        && request.resource.data.status in ['accepted','declined']
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if hasAccount() && resource.data.from == request.auth.uid && resource.data.status == 'pending';
     }
   }
 }

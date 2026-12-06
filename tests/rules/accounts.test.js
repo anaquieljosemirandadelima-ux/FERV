@@ -1,6 +1,6 @@
 // Testes das regras do Firestore. Rodam no emulador: veja o README.
 const { assertFails, assertSucceeds, initializeTestEnvironment } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, limit, query, where, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, writeBatch } = require('firebase/firestore');
 const { readFileSync } = require('fs');
 const path = require('path');
 
@@ -52,4 +52,41 @@ test('edição: dono edita, idade não muda, campos estranhos são recusados', a
 test('data de nascimento não pode ser alterada depois', async () => {
   await signup('ana', years(25));
   await assertFails(updateDoc(doc(env.authenticatedContext('ana').firestore(), 'users', 'ana'), { birthDate: years(40) }));
+});
+
+test('descoberta: somente titular publica área aproximada sem coordenadas',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const ref=doc(a,'discoveries','ana');
+ await assertSucceeds(setDoc(ref,{geohash:'7pk3x',updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(ref,{geohash:'7pk3x',lat:-3.7,updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(doc(b,'discoveries','ana'),{geohash:'7pk3x',updatedAt:serverTimestamp()}));
+ await assertFails(getDocs(query(collection(env.unauthenticatedContext().firestore(),'discoveries'),limit(10))));
+ await assertFails(getDocs(collection(b,'discoveries')));
+ await assertSucceeds(getDocs(query(collection(b,'discoveries'),limit(10))));
+ await assertSucceeds(deleteDoc(ref));
+});
+test('perfil oculto não pode ser lido por outra conta',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ await assertSucceeds(updateDoc(doc(a,'profiles','ana'),{visible:false,updatedAt:serverTimestamp()}));
+ await assertFails(getDoc(doc(b,'profiles','ana')));
+});
+test('curtidas só podem ser criadas pelo remetente e lidas pelos participantes',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));await signup('caio',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore(),c=env.authenticatedContext('caio').firestore();
+ await assertSucceeds(setDoc(doc(a,'likes','ana:bia'),{from:'ana',to:'bia',createdAt:serverTimestamp()}));
+ await assertFails(setDoc(doc(c,'likes','ana:caio'),{from:'ana',to:'caio',createdAt:serverTimestamp()}));
+ await assertSucceeds(getDocs(query(collection(b,'likes'),where('to','==','bia'),limit(100))));
+ await assertFails(getDoc(doc(c,'likes','ana:bia')));
+ await assertFails(deleteDoc(doc(b,'likes','ana:bia')));
+ await assertSucceeds(deleteDoc(doc(a,'likes','ana:bia')));
+});
+test('somente destinatário aceita ou recusa solicitação pendente',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ await assertSucceeds(setDoc(doc(a,'requests','ana:bia'),{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(a,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(b,'requests','ana:bia'),{status:'declined',updatedAt:serverTimestamp()}));
 });
