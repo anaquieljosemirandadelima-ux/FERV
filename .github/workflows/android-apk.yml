@@ -33,6 +33,30 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: npm ci
+      - name: Generate Android icon from official FERV logo
+        run: |
+          if ! command -v rsvg-convert >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y librsvg2-bin
+          fi
+          python3 <<'PY'
+          import re
+          from pathlib import Path
+          import subprocess
+          source = Path('src/components/Logo.tsx').read_text()
+          theme = Path('src/theme.ts').read_text()
+          path = re.search(r'const D = "([^"]+)";', source).group(1)
+          yellow = re.search(r"logo:\s*'(#[0-9a-fA-F]{6})'", theme).group(1)
+          ink = re.search(r"ink:\s*'(#[0-9a-fA-F]{6})'", theme).group(1)
+          def render(name, height, color, bg=None):
+              width = height * 19200 / 22900
+              background = f'<rect width="1024" height="1024" fill="{bg}"/>' if bg else ''
+              svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">{background}<svg x="{(1024-width)/2}" y="{(1024-height)/2}" width="{width}" height="{height}" viewBox="900 3400 19200 22900"><path d="{path}" fill="{color}"/></svg></svg>'
+              subprocess.run(['rsvg-convert','-o',name],input=svg.encode(),check=True)
+          render('assets/icon.png', 680, yellow, ink)
+          render('assets/android-icon-foreground.png', 560, yellow)
+          render('assets/android-icon-monochrome.png', 560, '#FFFFFF')
+          PY
       - name: Prepare Android test build
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -43,6 +67,9 @@ jobs:
           node <<'NODE'
           const fs = require('fs');
           const config = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          config.expo.name = 'FERV';
+          config.expo.android.versionCode = 2;
+          delete config.expo.android.adaptiveIcon.backgroundImage;
           if (!fs.existsSync('google-services.json')) {
             delete config.expo.android.googleServicesFile;
             console.log('::warning::Firebase native configuration absent: APK is for testing only.');
@@ -60,6 +87,16 @@ jobs:
         run: |
           mkdir -p apk
           cp android/app/build/outputs/apk/release/app-release.apk apk/FERV.apk
+      - name: Verify signed installable APK and launcher metadata
+        run: |
+          set -euo pipefail
+          tools_dir="$(find "${ANDROID_HOME:?}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools_dir/apksigner" verify --verbose --print-certs apk/FERV.apk
+          "$tools_dir/aapt" dump badging apk/FERV.apk | tee apk/badging.txt
+          grep -q "application-label:'FERV'" apk/badging.txt
+          grep -q "native-code:.*arm64-v8a" apk/badging.txt
+          unzip -tq apk/FERV.apk
+          sha256sum apk/FERV.apk
       - uses: actions/upload-artifact@v4
         with:
           name: FERV-APK
