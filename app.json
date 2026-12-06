@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Perto",
+    "name": "FERV",
     "slug": "perto",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -22,8 +22,9 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.example.perto",
-      "googleServicesFile": "./google-services.json"
+      "package": "com.fervo.app",
+      "googleServicesFile": "./config/firebase/android/google-services.json",
+      "versionCode": 3
     },
     "web": {
       "favicon": "./assets/favicon.png"
