@@ -14,11 +14,11 @@
       },
       "oauth_client": [
         {
-          "client_id": "195023671382-ltgbipmt7tpu5okdkvh506mqskn4buu1.apps.googleusercontent.com",
+          "client_id": "195023671382-e99cnckjfb78uqo4pv4s48711r6ot4nf.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.fervo.app",
-            "certificate_hash": "d302dad2c7b50fb061ee26639b2939d81a2309ec"
+            "certificate_hash": "20c95c94b0b6ff3eab871d081be8688636fcbd54"
           }
         },
         {
