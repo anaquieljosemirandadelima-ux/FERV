@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "195023671382",
+    "project_id": "fervo-c7b72",
+    "storage_bucket": "fervo-c7b72.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:195023671382:android:55991b9b43a9a576c02bf7",
+        "android_client_info": {
+          "package_name": "com.fervo.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "195023671382-ltgbipmt7tpu5okdkvh506mqskn4buu1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.fervo.app",
+            "certificate_hash": "d302dad2c7b50fb061ee26639b2939d81a2309ec"
+          }
+        },
+        {
+          "client_id": "195023671382-dmh1h3ejgm0d91e1dgabb5mf20uefjl0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDqb1DLUA1AEy5DD-1M5C6gH9yHl_m3BkQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "195023671382-dmh1h3ejgm0d91e1dgabb5mf20uefjl0.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "195023671382-mhm9ekc04uq139tdsm7r8i9a4th28idb.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.fervo.app"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
