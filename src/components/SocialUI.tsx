@@ -6,7 +6,7 @@ import { TAB_BAR_SPACE } from './TabBar';
 import { Icon,type IconName } from './Icon';
 import { GhostButton,TabHeader,Screen } from './ui';
 import { friendlyError } from '@/lib/errors';
-import { readProfile,watchRelations,type Relation,type Kind } from '@/lib/social';
+import { readProfile,watchRelations,watchPrivateList,type PrivateList,type Relation,type Kind } from '@/lib/social';
 import type { PublicProfile } from '@/lib/profile';
 
 export function Reveal({children,delay=0}:{children:ReactNode;delay?:number}){
@@ -32,7 +32,7 @@ export function PersonCard({profile,detail,children}:{profile:PublicProfile|null
 export function RelationPerson({uid,detail,children}:{uid:string;detail?:string;children?:ReactNode}){
  const [profile,setProfile]=useState<PublicProfile|null>(null);
  useEffect(()=>{let active=true;setProfile(null);void readProfile(uid).then(p=>{if(active)setProfile(p);}).catch(()=>{});return()=>{active=false;};},[uid]);
- return <PersonCard profile={profile} detail={detail}>{children}</PersonCard>;
+ return <PersonCard profile={profile} detail={profile?detail:undefined}>{profile?children:undefined}</PersonCard>;
 }
 export function useRelations(kind:Kind,uid:string){
  const [sent,setSent]=useState<Relation[]>([]),[received,setReceived]=useState<Relation[]>([]),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(true),[rev,reload]=useState(0);
@@ -46,3 +46,13 @@ export function useRelations(kind:Kind,uid:string){
  return {sent,received,error,loading,retry:()=>reload(x=>x+1)};
 }
 const styles=StyleSheet.create({body:{padding:S.lg,gap:S.md,paddingBottom:TAB_BAR_SPACE+48},empty:{paddingVertical:50,paddingHorizontal:20,alignItems:'center',gap:12},circle:{backgroundColor:C.yellowSoft,alignItems:'center',justifyContent:'center',width:64,height:64,borderRadius:32},card:{borderColor:C.border,borderWidth:1,borderRadius:20,padding:14,gap:12,backgroundColor:C.bg},person:{flexDirection:'row',alignItems:'center',gap:12},avatar:{width:64,height:64,borderRadius:32,backgroundColor:C.field}});
+
+export function usePrivateList(kind:PrivateList,uid:string){
+ const [ids,setIds]=useState<string[]>([]),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(true);
+ useEffect(()=>{let active=true;setIds([]);setError(null);setLoading(true);
+ if(!uid){setLoading(false);return;}
+ const stop=watchPrivateList(kind,uid,v=>{if(active){setIds(v);setLoading(false);}},e=>{if(active){setError(friendlyError(e));setLoading(false);}});
+ return()=>{active=false;stop();};
+ },[kind,uid]);
+ return {ids,error,loading};
+}

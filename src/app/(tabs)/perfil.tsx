@@ -8,13 +8,18 @@ import { GhostButton, PressScale, Screen, TabHeader } from '@/components/ui';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
 import { signOut } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
+import { setVisibility,setPrivateItem } from '@/lib/social';
+import { usePrivateList,Feedback } from '@/components/SocialUI';
 import { C, F, R, S, T } from '@/theme';
 
 export default function Perfil() {
-  const { profile } = useAuth();
+  const { profile,user,setProfile } = useAuth();
   const router = useRouter();
   const [err, setErr] = useState<string | null>(null);
-  if (!profile) return null;
+  const [busy,setBusy]=useState(false),[showBlocks,setShowBlocks]=useState(false);
+  const blocks=usePrivateList('blocks',user?.uid??'');
+  if (!profile||!user) return null;
+  async function visibility(){if(!profile||!user||busy)return;setBusy(true);setErr(null);try{const visible=!profile.visible;await setVisibility(user.uid,visible);setProfile({...profile,visible});}catch(e){setErr(friendlyError(e));}finally{setBusy(false);}}
 
   const facts: [IconName, string][] = [];
   if (profile.heightCm) facts.push(['ruler', `${(profile.heightCm / 100).toFixed(2).replace('.', ',')} m`]);
@@ -43,6 +48,11 @@ export default function Perfil() {
           <Text style={[T.body, { flex: 1, fontFamily: F.bold }]}>Editar perfil</Text>
           <Icon name="chev" size={20} color={C.muted} stroke={2.4} />
         </PressScale>
+        <Text style={T.label}>Privacidade</Text>
+        <GhostButton title={profile.visible?'Ocultar meu perfil':'Tornar perfil visível'} onPress={()=>void visibility()}/>
+        <Text style={T.small}>{profile.visible?'Seu perfil pode ser encontrado. A descoberta por GPS é opcional.':'Perfil oculto; a descoberta foi desativada.'}</Text>
+        <GhostButton title={'Bloqueados ('+blocks.ids.length+')'} onPress={()=>setShowBlocks(v=>!v)}/>
+        {showBlocks?<View style={{gap:8}}><Feedback loading={blocks.loading} error={blocks.error}/>{blocks.ids.map(id=><View key={id} style={{gap:6}}><Text style={T.small} numberOfLines={1}>Conta {id.slice(0,10)}…</Text><GhostButton title="Desbloquear" onPress={()=>{void setPrivateItem('blocks',user.uid,id,false).catch(e=>setErr(friendlyError(e)));}}/></View>)}</View>:null}
         {err && <Text style={[T.small, { color: C.danger }]}>{err}</Text>}
         <GhostButton title="Sair" danger onPress={() => { signOut().catch((e) => setErr(friendlyError(e))); }} />
       </ScrollView>

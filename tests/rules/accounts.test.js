@@ -90,3 +90,39 @@ test('somente destinatário aceita ou recusa solicitação pendente',async()=>{
  await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
  await assertFails(updateDoc(doc(b,'requests','ana:bia'),{status:'declined',updatedAt:serverTimestamp()}));
 });
+
+test('bloqueios privados impedem perfil e novas interações nas duas direções',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ await assertSucceeds(setDoc(doc(a,'requests','ana:bia'),{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(doc(a,'users','ana','blocks','bia'),{createdAt:serverTimestamp()}));
+ await assertFails(getDoc(doc(b,'users','ana','blocks','bia')));
+ await assertFails(getDoc(doc(b,'profiles','ana')));
+ await assertFails(getDoc(doc(a,'profiles','bia')));
+ await assertFails(setDoc(doc(b,'likes','bia:ana'),{from:'bia',to:'ana',createdAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
+ await assertSucceeds(deleteDoc(doc(a,'users','ana','blocks','bia')));
+ await assertSucceeds(getDoc(doc(b,'profiles','ana')));
+});
+test('favoritos são exclusivos do titular; denúncias não são públicas',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ await assertSucceeds(setDoc(doc(a,'users','ana','favorites','bia'),{createdAt:serverTimestamp()}));
+ await assertFails(getDoc(doc(b,'users','ana','favorites','bia')));
+ await assertSucceeds(getDocs(query(collection(a,'users','ana','favorites'),limit(100))));
+ const report=doc(a,'reports','ana:bia');
+ await assertSucceeds(setDoc(report,{from:'ana',to:'bia',reason:'spam',createdAt:serverTimestamp()}));
+ await assertFails(getDoc(report));
+ await assertFails(setDoc(report,{from:'ana',to:'bia',reason:'other',createdAt:serverTimestamp()}));
+});
+test('ocultar perfil exige remover a descoberta no mesmo lote',async()=>{
+ await signup('ana',years(25));
+ const a=env.authenticatedContext('ana').firestore();
+ await assertSucceeds(setDoc(doc(a,'discoveries','ana'),{geohash:'7pk3x',updatedAt:serverTimestamp()}));
+ await assertFails(updateDoc(doc(a,'profiles','ana'),{visible:false,updatedAt:serverTimestamp()}));
+ const batch=writeBatch(a);
+ batch.update(doc(a,'profiles','ana'),{visible:false,updatedAt:serverTimestamp()});
+ batch.delete(doc(a,'discoveries','ana'));
+ await assertSucceeds(batch.commit());
+ await assertFails(setDoc(doc(a,'discoveries','ana'),{geohash:'7pk3x',updatedAt:serverTimestamp()}));
+});

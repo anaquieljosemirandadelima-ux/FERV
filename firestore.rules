@@ -8,6 +8,10 @@ service cloud.firestore {
     // 18 anos ≈ 6575 dias (arredondado para cima, inclui anos bissextos).
     function adultBirth(ts) { return ts is timestamp && ts <= request.time - duration.value(6575, 'd') && ts >= request.time - duration.value(36525, 'd'); }
     function hasAccount() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function notBlocked(a,b) {
+      return !exists(/databases/$(database)/documents/users/$(a)/blocks/$(b))
+        && !exists(/databases/$(database)/documents/users/$(b)/blocks/$(a));
+    }
     function strList(v, max) { return v is list && v.size() <= max; }
     function optNum(v, lo, hi) { return v == null || (v is number && v >= lo && v <= hi); }
 
@@ -37,13 +41,14 @@ service cloud.firestore {
           && d.visible is bool
           && d.updatedAt == request.time;
       }
-      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true);
+      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true && notBlocked(request.auth.uid,uid));
       allow list: if false;
       // No cadastro o perfil é criado no mesmo lote que users/{uid}; getAfter confere a data de nascimento.
       allow create: if isOwner(uid) && validProfile(request.resource.data)
         && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
       // A idade não pode ser editada pelo app.
-      allow update: if isOwner(uid) && validProfile(request.resource.data) && request.resource.data.age == resource.data.age;
+      allow update: if isOwner(uid) && validProfile(request.resource.data) && request.resource.data.age == resource.data.age
+        && (request.resource.data.visible == true || !existsAfter(/databases/$(database)/documents/discoveries/$(uid)));
       allow delete: if false;
     }
 
@@ -66,7 +71,7 @@ service cloud.firestore {
     function validRelation(id,d) {
       return hasAccount() && d.from == request.auth.uid && d.to is string
         && d.from != d.to && id == d.from + ':' + d.to
-        && targetVisible(d.to) && d.createdAt == request.time;
+        && targetVisible(d.to) && notBlocked(d.from,d.to) && d.createdAt == request.time;
     }
     function relationParty(d) {
       return hasAccount() && (d.from == request.auth.uid || d.to == request.auth.uid);
@@ -87,10 +92,45 @@ service cloud.firestore {
         && request.resource.data.status == 'pending' && request.resource.data.updatedAt == request.time;
       allow update: if hasAccount() && resource.data.to == request.auth.uid
         && resource.data.status == 'pending'
+        && notBlocked(resource.data.from,resource.data.to)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
         && request.resource.data.status in ['accepted','declined']
         && request.resource.data.updatedAt == request.time;
       allow delete: if hasAccount() && resource.data.from == request.auth.uid && resource.data.status == 'pending';
+    }
+
+    // Listas privadas. Bloqueios são consultados pelas regras, nunca expostos ao bloqueado.
+    match /users/{uid}/blocks/{other} {
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create: if isOwner(uid) && hasAccount() && uid != other
+        && exists(/databases/$(database)/documents/users/$(other))
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isOwner(uid);
+    }
+    match /users/{uid}/favorites/{other} {
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create: if isOwner(uid) && hasAccount() && uid != other
+        && targetVisible(other) && notBlocked(uid,other)
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isOwner(uid);
+    }
+    // Uma denúncia por par. Leitura/moderação exclusiva de backend privilegiado.
+    match /reports/{id} {
+      allow create: if hasAccount() && request.resource.data.from == request.auth.uid
+        && request.resource.data.to is string
+        && request.resource.data.to != request.auth.uid
+        && id == request.auth.uid + ':' + request.resource.data.to
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.to))
+        && request.resource.data.keys().hasOnly(['from','to','reason','createdAt'])
+        && request.resource.data.reason in ['harassment','spam','underage','impersonation','other']
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
     }
   }
 }

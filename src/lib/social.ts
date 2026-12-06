@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, endAt, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, updateDoc, where, type Timestamp } from 'firebase/firestore';
+import { collection, deleteDoc, doc, endAt, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, updateDoc, where, writeBatch, type Timestamp } from 'firebase/firestore';
 import { geohashForLocation } from 'geofire-common';
 import { db } from './firebase';
 import { cellCenter, distanceKm, queryBounds, type LatLng } from './geo';
@@ -55,3 +55,31 @@ export async function sendRequest(from:string,to:string){await setDoc(doc(db(),'
 export async function respond(id:string,status:'accepted'|'declined'){await updateDoc(doc(db(),'requests',id),{status,updatedAt:serverTimestamp()});}
 export async function cancelRequest(id:string){await deleteDoc(doc(db(),'requests',id));}
 export function mutual(sent:Relation[],received:Relation[]){const ids=new Set(received.map(r=>r.from));return sent.filter(r=>ids.has(r.to));}
+
+export type PrivateList = 'blocks'|'favorites';
+export const REPORT_REASONS = [
+ {id:'harassment',label:'Assédio ou ameaça'},
+ {id:'spam',label:'Spam ou golpe'},
+ {id:'underage',label:'Suspeita de menor de idade'},
+ {id:'impersonation',label:'Perfil falso'},
+ {id:'other',label:'Outro motivo'},
+] as const;
+export type ReportReason = typeof REPORT_REASONS[number]['id'];
+export function watchPrivateList(kind:PrivateList,uid:string,onData:(ids:string[])=>void,onError:(e:Error)=>void){
+ return onSnapshot(query(collection(db(),'users',uid,kind),limit(100)),s=>onData(s.docs.map(d=>d.id)),onError);
+}
+export async function setPrivateItem(kind:PrivateList,uid:string,other:string,enabled:boolean){
+ relationId(uid,other);
+ const ref=doc(db(),'users',uid,kind,other);
+ if(enabled)await setDoc(ref,{createdAt:serverTimestamp()});else await deleteDoc(ref);
+}
+export async function reportProfile(uid:string,other:string,reason:ReportReason){
+ if(!REPORT_REASONS.some(r=>r.id===reason))throw new Error('Motivo inválido.');
+ await setDoc(doc(db(),'reports',relationId(uid,other)),{from:uid,to:other,reason,createdAt:serverTimestamp()});
+}
+export async function setVisibility(uid:string,visible:boolean){
+ const batch=writeBatch(db());
+ batch.update(doc(db(),'profiles',uid),{visible,updatedAt:serverTimestamp()});
+ if(!visible)batch.delete(doc(db(),'discoveries',uid));
+ await batch.commit();
+}
