@@ -14,3 +14,6 @@ Após confirmação do servidor, o aplicativo registra um marcador persistente p
 
 ## Revisão adicional da fase 09
 Novos pins têm namespace inequívoco, índice registrado antes da escrita, limpeza localizada e bloqueio durante exclusão confirmada. Pins V2 antigos não são promovidos silenciosamente e podem permanecer se não identificáveis com segurança. A UI permite retomar limpeza de conta suspensa com pedido de exclusão confirmado. Remover mídia órfã não reduz quota de arquivos não relacionados.
+
+## Auditoria de dependências
+A resolução validada no run 47845547739 obteve zero avisos npm audit --omit=dev, 91 testes de aplicação, TypeScript e exportação Web aprovados. As versões resolvidas foram incorporadas ao lockfile. Nova CI sobre o commit integrado é necessária. Isso não substitui auditoria criptográfica, testes físicos nem configuração administrativa real. Retenção jurídica e dados legados não identificáveis permanecem explicitamente pendentes.
