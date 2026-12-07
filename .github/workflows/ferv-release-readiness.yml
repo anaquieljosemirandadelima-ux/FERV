@@ -45,7 +45,13 @@ jobs:
           import {createSign} from 'node:crypto';
           const note=(t,m)=>console.log(`::notice title=${t}::${m}`);
           if(!process.env.RUNTIME){note('FERV IAM','runtime credential MISSING');process.exit(1);}
-          let c;try{c=JSON.parse(process.env.RUNTIME);}catch{note('FERV IAM','runtime credential is not valid JSON');process.exit(1);}
+          // Format diagnostics only: length, outer characters and structural hints, never content.
+          const raw=process.env.RUNTIME,trim=raw.trim();
+          let c;try{c=JSON.parse(trim);}catch(e){
+           const pos=Number(/position (\d+)/.exec(String(e.message))?.[1]);
+           let b64=false;try{b64=!!JSON.parse(Buffer.from(trim,'base64').toString('utf8')).private_key;}catch{}
+           note('FERV IAM','runtime credential is not valid JSON: length='+raw.length+' starts_with_brace='+String(trim.startsWith('{'))+' ends_with_brace='+String(trim.endsWith('}'))+' wrapped_in_quotes='+String(/^["']/.test(trim))+' raw_newlines='+String(/\n/.test(trim))+' base64_of_json='+String(b64)+' error_position='+(Number.isFinite(pos)?pos:'n/a'));
+           process.exit(1);}
           note('FERV IAM','project='+c.project_id+' type='+c.type+' account_domain_ok='+String(c.client_email?.endsWith('@fervo-c7b72.iam.gserviceaccount.com'))+' has_key='+String(!!c.private_key));
           if(c.project_id!=='fervo-c7b72'||!c.private_key||!c.client_email){note('FERV IAM','credential not usable for fervo-c7b72');process.exit(1);}
           // Key IDs are public identifiers; Google publishes the active ones for each service account.
