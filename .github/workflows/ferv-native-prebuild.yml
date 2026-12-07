@@ -30,7 +30,7 @@ jobs:
           echo 'PASS: Android prebuild with Google Services, SQLCipher and application ID.'
       - name: Resolve native autolinking
         run: |
-          npx expo-modules-autolinking react-native-config --platform android > "$RUNNER_TEMP/autolinking.json"
+          npx expo-modules-autolinking react-native-config --platform android --json > "$RUNNER_TEMP/autolinking.json"
           node - <<'JS'
           const a=require(process.env.RUNNER_TEMP+'/autolinking.json');
           if(!a.dependencies?.['react-native-webrtc']?.platforms?.android)throw Error('WebRTC native autolink unavailable');
