@@ -11,4 +11,4 @@ function Protected(){
  useEffect(()=>{const sub=AppState.addEventListener('change',s=>setHidden(s!=='active'));return()=>sub.remove();},[]);
  return hidden?<View pointerEvents="auto" style={st.shield}><Text style={T.title}>FERV</Text><Text style={T.small}>Conteúdo protegido</Text></View>:null;
 }
-const st=StyleSheet.create({shield:{...StyleSheet.absoluteFillObject,backgroundColor:C.bg,justifyContent:'center',alignItems:'center',zIndex:999,elevation:999,gap:8}});
+const st=StyleSheet.create({shield:{position:'absolute',top:0,right:0,bottom:0,left:0,backgroundColor:C.bg,justifyContent:'center',alignItems:'center',zIndex:999,elevation:999,gap:8}});
