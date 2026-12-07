@@ -20,9 +20,6 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
       - name: Write deploy credential to a temporary file
         env:
           CRED: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
@@ -56,16 +53,39 @@ jobs:
           path: firestore-backup/
           retention-days: 90
           if-no-files-found: error
-      - name: Publish rules
+      - name: Publish rules and index overrides via REST (no Service Usage permission needed)
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/deploy.json
         run: |
-          if npx --yes firebase-tools@14 deploy --only firestore:rules --project fervo-c7b72 --non-interactive > "$RUNNER_TEMP/rules.log" 2>&1; then echo "::notice title=FERV publish::rules PUBLISHED"; else echo "::notice title=FERV publish::rules FAILED: $(grep -iE 'error|denied|permission' "$RUNNER_TEMP/rules.log" | head -3 | tr '\n' ' ' | cut -c1-400)"; exit 1; fi
-      - name: Publish indexes (never deletes existing ones)
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/deploy.json
-        run: |
-          if npx --yes firebase-tools@14 deploy --only firestore:indexes --project fervo-c7b72 --non-interactive > "$RUNNER_TEMP/idx.log" 2>&1; then echo "::notice title=FERV publish::indexes PUBLISHED (building may take minutes)"; else echo "::notice title=FERV publish::indexes FAILED: $(grep -iE 'error|denied|permission' "$RUNNER_TEMP/idx.log" | head -3 | tr '\n' ' ' | cut -c1-400)"; exit 1; fi
+          "$RUNNER_TEMP/v/bin/python" - <<'PY'
+          import os,json,pathlib,sys
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+          c=service_account.Credentials.from_service_account_file(os.environ['GOOGLE_APPLICATION_CREDENTIALS'],scopes=['https://www.googleapis.com/auth/cloud-platform'])
+          s=AuthorizedSession(c);note=lambda m:print('::notice title=FERV publish::'+m)
+          base='https://firebaserules.googleapis.com/v1/projects/fervo-c7b72'
+          r=s.post(base+'/rulesets',json={'source':{'files':[{'name':'firestore.rules','content':pathlib.Path('firestore.rules').read_text()}]}},timeout=60)
+          if not r.ok:note('ruleset create HTTP '+str(r.status_code)+' '+r.text[:300].replace('\n',' '));sys.exit(1)
+          name=r.json()['name'];note('ruleset created '+name.split('/')[-1])
+          u=s.patch(base+'/releases/cloud.firestore',json={'release':{'name':base[len('https://firebaserules.googleapis.com/v1/'):]+'/releases/cloud.firestore','rulesetName':name}},timeout=60)
+          if not u.ok:note('release update HTTP '+str(u.status_code)+' '+u.text[:300].replace('\n',' '));sys.exit(1)
+          note('rules PUBLISHED')
+          fs='https://firestore.googleapis.com/v1/projects/fervo-c7b72/databases/(default)/collectionGroups/'
+          d=json.loads(pathlib.Path('firestore.indexes.json').read_text());failed=0
+          for ix in d.get('indexes',[]):
+           body={'queryScope':ix.get('queryScope','COLLECTION'),'fields':ix['fields']}
+           x=s.post(fs+ix['collectionGroup']+'/indexes',json=body,timeout=60)
+           if x.status_code==409:note('index exists '+ix['collectionGroup'])
+           elif x.ok:note('index created '+ix['collectionGroup'])
+           else:failed+=1;note('index '+ix['collectionGroup']+' HTTP '+str(x.status_code))
+          for f in d.get('fieldOverrides',[]):
+           idx=[{'queryScope':i['queryScope'],'fields':[{'fieldPath':f['fieldPath'],**({'order':i['order']} if 'order' in i else {'arrayConfig':i['arrayConfig']})}]} for i in f['indexes']]
+           x=s.patch(fs+f['collectionGroup']+'/fields/'+f['fieldPath'],params={'updateMask':'indexConfig'},json={'indexConfig':{'indexes':idx}},timeout=60)
+           if x.ok:note('field override applied '+f['collectionGroup']+'.'+f['fieldPath']+' (index builds in background)')
+           else:failed+=1;note('field override '+f['collectionGroup']+'.'+f['fieldPath']+' HTTP '+str(x.status_code)+' '+x.text[:200].replace('\n',' '))
+          if failed:note(str(failed)+' index operations failed');sys.exit(1)
+          note('indexes PUBLISHED')
+          PY
       - name: Confirm active rules match candidate
         if: always()
         env:
