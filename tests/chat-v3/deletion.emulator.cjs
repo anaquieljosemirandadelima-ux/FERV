@@ -46,7 +46,15 @@ const put=(p,d)=>db.doc(p).set(d);
  assert.deepEqual((await db.doc('chatV3Accounts/'+b+'/devices/device').get()).data().pendingInbox,[{messageId:'c'}]);
  const expired=Date.now()-1000,future=Date.now()+600000;
  await Promise.all([put('chatV3Media/'+c,{used:150,items:[{id:'old',bytes:50},{id:'keep',bytes:50},{id:'upload',bytes:50}]}),put('chatV3Media/'+c+'/items/old',{complete:true,expiresAt:expired,cleanupAt:expired,chunks:1,bytes:50}),put('chatV3Media/'+c+'/items/old/chunks/0',{data:'old'}),put('chatV3Media/'+c+'/items/keep',{complete:true,expiresAt:null,cleanupAt:null,chunks:1,bytes:50}),put('chatV3Media/'+c+'/items/upload',{complete:false,expiresAt:future,uploadUntil:expired,cleanupAt:expired,chunks:1,bytes:50}),put('chatV3P2P/'+c+'/sessions/old',{expiresAt:expired,offer:'old'}),put('chatV3P2P/'+c+'/sessions/live',{expiresAt:future,offer:'live'}),put('chatV3PushAccounts/'+c,{tokens:['expired','live']}),put('chatV3PushTokens/expired',{uid:c,expiresAt:expired}),put('chatV3PushTokens/live',{uid:c,expiresAt:future})]);
- await drainRetention(db);
+ await Promise.all([
+ put('discoveries/expired',{geohash:'7pk3x',updatedAt:new Date(now-86400001)}),
+ put('discoveries/live',{geohash:'7pk3x',updatedAt:new Date(now)}),
+ put('presence/expired',{visible:true,activeAt:new Date(now-300001)}),
+ put('presence/live',{visible:true,activeAt:new Date(now)})
+ ]);
+ await drainRetention(db,Date.now());
+ for(const p of ['discoveries/expired','presence/expired'])assert.equal((await db.doc(p).get()).exists,false,p);
+ for(const p of ['discoveries/live','presence/live'])assert.equal((await db.doc(p).get()).exists,true,p);
  assert.equal((await db.doc('chatV3Media/'+c).get()).data().used,50);
  assert.equal((await db.doc('chatV3Media/'+c+'/items/old/chunks/0').get()).exists,false);
  assert.equal((await db.doc('chatV3Media/'+c+'/items/upload').get()).exists,false);

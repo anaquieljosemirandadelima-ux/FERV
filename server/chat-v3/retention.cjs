@@ -27,8 +27,20 @@ async function expireToken(db,ref,time){
   if(a.exists)tx.set(owner,{...a.data(),tokens:(a.data().tokens??[]).filter(id=>id!==ref.id)});return true;
  });
 }
+// Existing visibility/presence windows also bound persisted location metadata.
+const transientWindows={discoveries:{field:'updatedAt',age:86400000},presence:{field:'activeAt',age:300000}};
+async function expireTransient(db,ref,time){
+ const [name,uid,...rest]=ref.path.split('/'),rule=transientWindows[name];
+ if(!rule||!uid||rest.length)return false;
+ return db.runTransaction(async tx=>{
+  const snap=await tx.get(ref),value=snap.data(),at=value?.[rule.field]?.toMillis?.();
+  if(!Number.isFinite(at)||at>time-rule.age)return false;
+  tx.delete(ref);return true;
+ });
+}
 async function drainRetention(db,time=Date.now()){
  const q=[['media',db.collectionGroup('items').where('cleanupAt','<=',time),expireMedia],['p2p',db.collectionGroup('sessions').where('expiresAt','<=',time),expireSignal],['tokens',db.collection('chatV3PushTokens').where('expiresAt','<=',time),expireToken]];
+ for(const [name,rule] of Object.entries(transientWindows))q.push([name,db.collection(name).where(rule.field,'<=',new Date(time-rule.age)),expireTransient]);
  for(const [,query,fn] of q){const s=await query.limit(PAGE).get();for(const d of s.docs)await fn(db,d.ref,time);}
 }
-module.exports={expireMedia,expireSignal,expireToken,drainRetention};
+module.exports={expireMedia,expireSignal,expireToken,expireTransient,drainRetention};

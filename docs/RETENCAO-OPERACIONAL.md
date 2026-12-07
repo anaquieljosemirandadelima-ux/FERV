@@ -7,3 +7,5 @@ Regras técnicas implementadas; não é uma declaração de conformidade jurídi
 - O worker de exclusão continua desativado por padrão e precisa dos índices e permissões Admin. O servidor só executa limpeza operacional quando habilitado. Sem produção ou serviço pago nesta alteração.
 
 - Novos pins de contato têm separador inequívoco por conta e índice persistente. Pins antigos V2 são chaves públicas de verificação, têm separador ambíguo e não podem ser apagados por prefixo sem risco a outra conta; exigem reconfirmação. O cofre Android não permite enumerar chaves antigas.
+
+- Células de descoberta com 24 horas e registros de presença com cinco minutos são removidos pelo worker, usando as janelas já existentes no aplicativo. A transação confirma o prazo novamente antes de apagar e preserva dados renovados.
