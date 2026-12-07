@@ -108,3 +108,4 @@ jobs:
           EXPO_PUBLIC_FERV_CHAT_V3_URL: ${{ vars.EXPO_PUBLIC_FERV_CHAT_V3_URL }}
         run: |
           if out=$(node scripts/verify-release.cjs --probe 2>&1); then echo "::notice title=FERV relay::PASS $out"; else echo "::notice title=FERV relay::FAIL $out"; exit 1; fi
+# readiness rerun 1902
