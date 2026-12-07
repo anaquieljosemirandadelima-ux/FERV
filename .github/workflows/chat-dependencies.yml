@@ -25,7 +25,7 @@ jobs:
           const fs=require('fs');
           const p=require('./package.json');
           const versions=require('expo/bundledNativeModules.json');
-          for(const name of ['expo-sqlite']){
+          for(const name of ['expo-sqlite','expo-image-picker','expo-document-picker','expo-file-system','expo-audio','expo-video','expo-sharing','expo-notifications']){
             if(!versions[name])throw new Error('SDK dependency version unavailable: '+name);
             p.dependencies[name]=versions[name];
           }
