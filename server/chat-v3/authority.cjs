@@ -34,8 +34,10 @@ function validDevice(id){check(typeof id==='string'&&DEVICE.test(id),'Invalid de
 function validUid(uid){check(typeof uid==='string'&&ID.test(uid),'Invalid account ID');}
 function validate(operation,payload){
  switch(operation){
-  case 'first':case 'link':
+  case 'first':case 'link':case 'resolveDevice':case 'requestLink':case 'approveLink':
    exact(payload,['signingPublicKey']);publicKey(payload.signingPublicKey);break;
+  case 'listLinks':
+   exact(payload,[]);break;
   case 'revoke':
    exact(payload,['target']);validDevice(payload.target);break;
   case 'rotate':
@@ -68,8 +70,8 @@ function authority({auth,store,now=Date.now}){
  }
  async function issue(token,operation,actor,payload){
   const claims=await user(token);validate(operation,payload);
-  const time=now();if(['first','link','revoke'].includes(operation))recent(claims,time);
-  if(operation==='first')check(actor===null,'First device must not have an actor');
+  const time=now();if(['first','link','revoke','requestLink','approveLink'].includes(operation))recent(claims,time);
+  if(['first','resolveDevice','requestLink'].includes(operation))check(actor===null,'Device bootstrap must not have an actor');
   else validDevice(actor);
   const id=randomBytes(32).toString('hex'),challenge={id,uid:claims.uid,actor,operation,payloadHash:digest(payload),expiresAt:time+CHALLENGE_MS};
   await store.atomic(async tx=>{const profile=await tx.get('users/'+claims.uid);check(profile,'Account not registered');tx.create(challengePath(id),challenge);});
@@ -86,17 +88,35 @@ function authority({auth,store,now=Date.now}){
    validate(ch.operation,payload);check(ch.payloadHash===digest(payload),'Challenge payload changed');
    const accountState=await tx.get(account(uid));
    const registered=await tx.get('users/'+uid);check(registered,'Account not registered');
-   if(['first','link','revoke'].includes(ch.operation))recent(claims,time);
+   if(['first','link','revoke','requestLink','approveLink'].includes(ch.operation))recent(claims,time);
    let actor=null;
-   if(ch.operation==='first'){
-    check(!accountState&&ch.actor===null,'Account already provisioned');
+   if(['first','resolveDevice','requestLink'].includes(ch.operation)){
+    check(ch.actor===null,'Invalid bootstrap actor');
+    if(ch.operation==='first')check(!accountState,'Account already provisioned');
     verifyProof(ch,payload.signingPublicKey,signature);
    }else{
     check(accountState,'Account not provisioned');actor=await tx.get(device(uid,ch.actor));
     check(actor&&actor.active===true,'Device revoked or unknown');verifyProof(ch,actor.signingPublicKey,signature);
    }
    let result;
-   if(ch.operation==='first'||ch.operation==='link'){
+   if(ch.operation==='resolveDevice'){
+    const mapping=await tx.get(account(uid)+'/signingKeys/'+payload.signingPublicKey);
+    const existing=mapping?await tx.get(device(uid,mapping.deviceId)):null;
+    result={deviceId:existing?.active===true?mapping.deviceId:null,registered:!!accountState,revoked:!!existing&&existing.active!==true};
+   }else if(ch.operation==='requestLink'){
+    check(accountState&&accountState.activeCount<MAX_DEVICES,'No available device slot');
+    check(!(await tx.get(account(uid)+'/signingKeys/'+payload.signingPublicKey)),'Device signing key already registered');
+    const pending=(accountState.pendingLinks??[]).filter(x=>x.expiresAt>time&&x.signingPublicKey!==payload.signingPublicKey);
+    check(pending.length<8,'Too many pending links');
+    tx.set(account(uid),{...accountState,pendingLinks:[...pending,{signingPublicKey:payload.signingPublicKey,expiresAt:time+600000}]});
+    result={pending:true};
+   }else if(ch.operation==='listLinks'){
+    result={links:(accountState.pendingLinks??[]).filter(x=>x.expiresAt>time)};
+   }else if(ch.operation==='first'||ch.operation==='link'||ch.operation==='approveLink'){
+    if(ch.operation==='approveLink'){
+     check(accountState.activeCount<MAX_DEVICES,'Device limit reached');
+     check((accountState.pendingLinks??[]).some(x=>x.signingPublicKey===payload.signingPublicKey&&x.expiresAt>time),'Link request expired or unknown');
+    }
     if(ch.operation==='link'){
      check(accountState.activeCount<MAX_DEVICES,'Device limit reached');verifyProof(ch,payload.signingPublicKey,newSignature);
      check(payload.signingPublicKey!==actor.signingPublicKey,'Linked device must have a distinct key');
@@ -105,14 +125,14 @@ function authority({auth,store,now=Date.now}){
     check(!(await tx.get(signingPath)),'Device signing key already registered');
     tx.create(signingPath,{deviceId:allocated});
     tx.create(device(uid,allocated),{signingPublicKey:payload.signingPublicKey,active:true,version:0,createdAt:time});
-    tx.set(account(uid),{activeCount:(accountState?.activeCount??0)+1,revision:(accountState?.revision??0)+1,devices:[...(accountState?.devices??[]),allocated]});
+    tx.set(account(uid),{activeCount:(accountState?.activeCount??0)+1,revision:(accountState?.revision??0)+1,devices:[...(accountState?.devices??[]),allocated],pendingLinks:(accountState?.pendingLinks??[]).filter(x=>x.expiresAt>time&&x.signingPublicKey!==payload.signingPublicKey)});
     result={deviceId:allocated};
    }else if(ch.operation==='revoke'){
     check(payload.target!==ch.actor,'Use another active device to revoke this device');
     const target=await tx.get(device(uid,payload.target));check(target&&target.active===true,'Device revoked or unknown');
     check(accountState.activeCount>1,'Cannot revoke the last active device');
     tx.set(device(uid,payload.target),{signingPublicKey:target.signingPublicKey,active:false,version:target.version,createdAt:target.createdAt,revokedAt:time});
-    tx.set(account(uid),{activeCount:accountState.activeCount-1,revision:accountState.revision+1,devices:(accountState.devices??[]).filter(id=>id!==payload.target)});
+    tx.set(account(uid),{...accountState,activeCount:accountState.activeCount-1,revision:accountState.revision+1,devices:(accountState.devices??[]).filter(id=>id!==payload.target)});
     result={revoked:payload.target};
    }else if(ch.operation==='rotate'){
     check(payload.version===actor.version+1,'Stale key version');

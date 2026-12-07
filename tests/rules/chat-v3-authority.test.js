@@ -72,3 +72,18 @@ test('rotação monotônica e consumo concorrente de pré-chaves sem reutilizaç
  await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore(),'users','bob','blocks','alice'),{createdAt:clock}));
  await expect(perform('alice','claim',aid,payload,a)).rejects.toThrow(/blocked/);
 });
+
+test('vinculação entre aparelhos com prova própria, aprovação e resolução sem copiar segredo',async()=>{
+ const a=identity(),b=identity(),attacker=identity(),id=await first('alice',a);
+ const payload={signingPublicKey:b.publicKey};
+ expect(await perform('alice','resolveDevice',null,payload,b)).toEqual({deviceId:null,registered:true,revoked:false});
+ await expect(perform('alice','approveLink',id,payload,a)).rejects.toThrow(/expired or unknown/);
+ await expect(perform('alice','requestLink',null,payload,attacker)).rejects.toThrow(/proof/);
+ await perform('alice','requestLink',null,payload,b);
+ expect((await perform('alice','listLinks',id,{},a)).links[0].signingPublicKey).toBe(b.publicKey);
+ const {deviceId}=await perform('alice','approveLink',id,payload,a);
+ expect(await perform('alice','resolveDevice',null,payload,b)).toEqual({deviceId,registered:true,revoked:false});
+ await perform('alice','revoke',id,{target:deviceId},a);
+ expect(await perform('alice','resolveDevice',null,payload,b)).toEqual({deviceId:null,registered:true,revoked:true});
+ await expect(perform('alice','requestLink',null,payload,b)).rejects.toThrow(/already registered/);
+});
