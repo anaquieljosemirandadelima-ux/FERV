@@ -21,9 +21,16 @@ function handler(service,{enabled=false,allowedOrigins=[],rateLimit}={}){
   if(!String(req.headers['content-type']??'').startsWith('application/json'))return send(415,{error:'JSON required'});
   try{
    if(!await rateLimit(req,token))return send(429,{error:'Try again later'});
-   const parts=[];let size=0;
-   for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>MAX_BODY)return send(413,{error:'Request too large'});parts.push(Buffer.from(chunk));}
-   const input=JSON.parse(Buffer.concat(parts).toString('utf8'));
+   let input;
+   if(req.body!==undefined){
+    const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);
+    if(Buffer.byteLength(raw)>MAX_BODY)return send(413,{error:'Request too large'});
+    input=JSON.parse(raw);
+   }else{
+    const parts=[];let size=0;
+    for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>MAX_BODY)return send(413,{error:'Request too large'});parts.push(Buffer.from(chunk));}
+    input=JSON.parse(Buffer.concat(parts).toString('utf8'));
+   }
    const result=req.url==='/issue'?await service.issue(token,input.operation,input.actor,input.payload):await service.execute(token,input.challengeId,input.payload,input.signature,input.newSignature);
    return send(200,result);
   }catch{return send(400,{error:'Request refused'});}

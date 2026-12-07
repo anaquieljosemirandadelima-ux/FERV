@@ -1,0 +1,21 @@
+'use strict';
+const {authority,adminStore}=require('./authority.cjs');
+const {handler}=require('./http.cjs');
+// Explicit deploy-time Firebase Admin instances. No browser credentials.
+function createAdminHandler({auth,db,enabled=false,allowedOrigins=[]}){
+ const service=authority({auth,store:adminStore(db)});
+ async function rateLimit(_req,token){
+  const claims=await auth.verifyIdToken(token,true);
+  if(!/^[a-zA-Z0-9_-]{1,128}$/.test(claims.uid))return false;
+  const ref=db.doc('chatV3Limits/'+claims.uid);
+  const windowStart=Math.floor(Date.now()/60000)*60000;
+  return db.runTransaction(async tx=>{
+   const snap=await tx.get(ref),old=snap.data();
+   const count=old?.windowStart===windowStart?old.count:0;
+   if(!Number.isSafeInteger(count)||count<0||count>=240)return false;
+   tx.set(ref,{windowStart,count:count+1});return true;
+  });
+ }
+ return handler(service,{enabled,allowedOrigins,rateLimit});
+}
+module.exports={createAdminHandler};
