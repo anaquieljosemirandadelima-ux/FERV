@@ -40,7 +40,8 @@
         {
           "locationWhenInUsePermission": "Usamos sua localização aproximada para mostrar pessoas perto de você. Os outros veem só a distância aproximada."
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "scheme": [
       "ferv",

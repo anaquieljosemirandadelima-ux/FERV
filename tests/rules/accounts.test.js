@@ -135,7 +135,9 @@ test('envelopes somente em contato aceito, por participantes não bloqueados, se
  const req=doc(a,'requests','ana:bia');
  await assertSucceeds(setDoc(req,{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
  const message=(db,id)=>doc(db,'requests','ana:bia','messages',id);
- const envelope=()=>({senderId:'ana',format:'ferv-e2ee-envelope-v1',ciphertext:'A'.repeat(64),createdAt:serverTimestamp()});
+ const envelope=()=>({senderId:'ana',format:'ferv-box-v2',ciphertext:'a'.repeat(100),createdAt:serverTimestamp()});
+ await assertSucceeds(setDoc(doc(a,'chatKeys','ana'),{publicKey:'a'.repeat(64),createdAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(doc(b,'chatKeys','bia'),{publicKey:'b'.repeat(64),createdAt:serverTimestamp()}));
  await assertFails(setDoc(message(a,'pending'),envelope()));
  await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(message(a,'valid'),envelope()));
@@ -269,4 +271,20 @@ test('fluxo transacional de curtida e denúncia pode ser repetido sem duplicar r
  expect((await getDoc(like)).exists()).toBe(true);
  expect((await getDoc(report)).data().reason).toBe('spam');
  await assertFails(getDoc(doc(b,'reports','ana:bia')));
+});
+
+test('chave pública imutável, sem material privado e sem acesso de anônimo',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const ref=doc(a,'chatKeys','ana'),data=()=>({publicKey:'a'.repeat(64),createdAt:serverTimestamp()});
+ await assertFails(setDoc(doc(b,'chatKeys','ana'),data()));
+ await assertFails(setDoc(ref,{...data(),privateKey:'segredo'}));
+ await assertSucceeds(setDoc(ref,data()));
+ await assertSucceeds(getDoc(doc(b,'chatKeys','ana')));
+ await assertFails(getDocs(query(collection(b,'chatKeys'),limit(100))));
+ await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(),'chatKeys','ana')));
+ await assertFails(updateDoc(ref,{publicKey:'b'.repeat(64)}));
+ await assertFails(deleteDoc(ref));
+ await assertSucceeds(setDoc(doc(a,'users','ana','blocks','bia'),{createdAt:serverTimestamp()}));
+ await assertFails(getDoc(doc(b,'chatKeys','ana')));
 });

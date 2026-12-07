@@ -1,6 +1,7 @@
 import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ensureIdentity } from '@/lib/chatKeys';
 import { signOut } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
 import { ActivityIndicator, Text, View } from 'react-native';
@@ -14,7 +15,8 @@ import { C, T } from '@/theme';
 export const unstable_settings = { anchor: 'index' };
 
 function Gate() {
-  const { status, error, reload } = useAuth();
+  const { status, error, reload, user } = useAuth();
+  useEffect(()=>{if(status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[status,user?.uid]);
   const [exitError,setExitError]=useState<string|null>(null);
   const [exiting,setExiting]=useState(false);
   const path = usePathname();
@@ -57,6 +59,7 @@ function Gate() {
       <Stack.Protected guard={status === 'ready'}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="editar-perfil" />
+        <Stack.Screen name="chat/[id]" />
       </Stack.Protected>
       <Stack.Protected guard={__DEV__}>
         <Stack.Screen name="dev/anexos" />
