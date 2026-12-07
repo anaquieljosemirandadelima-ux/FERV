@@ -1,10 +1,10 @@
-import {encode64,decode64,mediaDigest,MEDIA_MAX} from './mediaCrypto';
+import {encode64,decode64,mediaDigest,DIRECT_MAX} from './mediaCrypto';
 export const DIRECT_CHUNK=12*1024;
 export function directFrame(data:Uint8Array,index:number){
  return JSON.stringify({type:'part',index,data:encode64(data.slice(index*DIRECT_CHUNK,(index+1)*DIRECT_CHUNK))});
 }
 export function directCollector(bytes:number,digest:string){
- if(!Number.isSafeInteger(bytes)||bytes<=40||bytes>MEDIA_MAX+40||!/^[a-f0-9]{64}$/.test(digest))throw Error('Transferência inválida.');
+ if(!Number.isSafeInteger(bytes)||bytes<=40||bytes>DIRECT_MAX+40||!/^[a-f0-9]{64}$/.test(digest))throw Error('Transferência inválida.');
  const result=new Uint8Array(bytes);let offset=0,index=0,done=false;
  return {push(raw:string){
   if(done||typeof raw!=='string'||raw.length>17000)throw Error('Quadro inválido.');

@@ -155,7 +155,7 @@ export class ChatV3Runtime{
   const devices=await this.peerDevicesInternal(peer,requestId);
   if(devices.length!==1||!await this.verified(peer,devices[0]))throw new Error('P2P exige exatamente um aparelho ativo e verificado do contato.');
   const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
-  const data=sealMedia(file.data,secret,nonce);
+  const data=sealMedia(file.data,secret,nonce,true);
   const media:MediaPointer={v:1,owner:this.uid,mediaId,name:cleanName(file.name),mime:mediaMime(file.mime),bytes:file.data.length,key:hex(secret),digest:mediaDigest(data),albumId:null,transport:'p2p'};
   secret.fill(0);
   await this.saveDirect(media,data);
@@ -177,6 +177,7 @@ export class ChatV3Runtime{
   if(mediaDigest(data)!==media.digest)throw Error('Arquivo adulterado.');return data;
  }
  persistDirect(media:MediaPointer,data:Uint8Array){return this.exclusive(()=>this.saveDirect(media,data));}
+ removeDirectLocal(media:MediaPointer){return this.exclusive(async()=>{if(!validPointer(media)||media.transport!=='p2p')throw Error('Arquivo inválido.');const root='ferv.v3.direct.'+media.owner+'.'+media.mediaId+'.';await this.storage.deleteMetadata(root+'ready');for(let i=0;i<Math.ceil((media.bytes+40)/MEDIA_CHUNK);i++)await this.storage.deleteMetadata(root+i);});}
  p2pOffer(requestId:string,peer:string,media:MediaPointer,offer:string){return this.exclusive(async()=>{
   if(media.owner!==this.uid||media.transport!=='p2p')throw Error('Transferência inválida.');
   const ds=await this.peerDevicesInternal(peer,requestId);if(ds.length!==1||!await this.verified(peer,ds[0]))throw Error('Contato indisponível para P2P.');

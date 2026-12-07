@@ -27,7 +27,7 @@ export default function AlbumMedia(){
   const sub=AppState.addEventListener('change',s=>{if(s!=='active')setItems([]);else if(instance&&generation.current===g)void getDocFromServer(doc(db(),'albums',id)).then(snap=>{if(snap.exists())return instance!.albumItems(id);return [];}).then(rows=>{if(live)setItems(rows);}).catch(()=>setItems([]));});
   return()=>{live=false;++generation.current;watch();stop();sub.remove();closing=task.then(()=>instance?.close()).catch(()=>{});};
  },[uid,id,rev]);
- useEffect(()=>{if(!album||album.owner===uid)return;let live=true;const timer=setInterval(()=>{void getDocFromServer(doc(db(),'albums',id)).catch(()=>{if(live){setAlbum(null);setItems([]);}});},30000);return()=>{live=false;clearInterval(timer);};},[album?.owner,uid,id]);
+ useEffect(()=>{if(!album||album.owner===uid)return;let live=true;const timer=setInterval(()=>{void getDocFromServer(doc(db(),'albums',id)).catch(()=>{if(live){setAlbum(null);setItems([]);setPreview(null);}});},30000);return()=>{live=false;clearInterval(timer);};},[album?.owner,uid,id]);
  async function act(fn:()=>Promise<void>){if(lock.current||!rt||!album||!active)return;lock.current=true;setBusy(true);setError('');const g=generation.current;try{await getDocFromServer(doc(db(),'albums',id));await fn();}catch(e){if(g===generation.current)setError(friendlyError(e));}finally{lock.current=false;if(g===generation.current)setBusy(false);}}
  const owner=album?.owner===uid;
  async function upload(){const file=await pickMedia('gallery');if(!file||!rt)return;await rt.albumUpload(id,file);setItems(await rt.albumItems(id));}

@@ -5,30 +5,30 @@ import * as Sharing from 'expo-sharing';
 import {Platform} from 'react-native';
 import {MEDIA_MAX,mediaMime,cleanName} from './mediaCrypto';
 export type PickedMedia={name:string;mime:string;data:Uint8Array};
-async function read(uri:string,name:string,mime:string,size?:number,webFile?:Blob):Promise<PickedMedia>{
- if(size!==undefined&&size>MEDIA_MAX)throw new Error('Selecione um arquivo de até 2 MB.');
+async function read(uri:string,name:string,mime:string,size?:number,webFile?:Blob,maxBytes=MEDIA_MAX):Promise<PickedMedia>{
+ if(size!==undefined&&size>maxBytes)throw new Error('Selecione um arquivo de até '+Math.round(maxBytes/1048576)+' MB.');
  let bytes:Uint8Array;
  if(Platform.OS==='web'){
   if(webFile)bytes=new Uint8Array(await webFile.arrayBuffer());
   else {const r=await fetch(uri);if(!r.ok)throw new Error('Não foi possível abrir o arquivo.');bytes=new Uint8Array(await r.arrayBuffer());}
  }else{
-  const file=new File(uri);if(file.size>MEDIA_MAX)throw new Error('Selecione um arquivo de até 2 MB.');bytes=await file.bytes();
+  const file=new File(uri);if(file.size>maxBytes)throw new Error('Selecione um arquivo de até '+Math.round(maxBytes/1048576)+' MB.');bytes=await file.bytes();
  }
- if(!bytes.length||bytes.length>MEDIA_MAX)throw new Error('Arquivo vazio ou maior que 2 MB.');
+ if(!bytes.length||bytes.length>maxBytes)throw new Error('Arquivo vazio ou maior que '+Math.round(maxBytes/1048576)+' MB.');
  return {name:cleanName(name),mime:mediaMime(mime),data:bytes};
 }
 export const readRecording=(uri:string)=>read(uri,Platform.OS==='web'?'mensagem-de-voz.webm':'mensagem-de-voz.m4a',Platform.OS==='web'?'audio/webm':'audio/mp4');
-export async function pickMedia(kind:'camera'|'gallery'|'file'):Promise<PickedMedia|null>{
+export async function pickMedia(kind:'camera'|'gallery'|'file',maxBytes=MEDIA_MAX):Promise<PickedMedia|null>{
  if(kind==='file'){
   const result=await Documents.getDocumentAsync({type:'*/*',multiple:false,copyToCacheDirectory:true});
-  if(result.canceled)return null;const a=result.assets[0];return read(a.uri,a.name,a.mimeType??'application/octet-stream',a.size,a.file);
+  if(result.canceled)return null;const a=result.assets[0];return read(a.uri,a.name,a.mimeType??'application/octet-stream',a.size,a.file,maxBytes);
  }
  if(kind==='camera'){
   const permission=await Picker.requestCameraPermissionsAsync();if(!permission.granted)throw new Error('Permissão de câmera não concedida.');
  }
  const options:Picker.ImagePickerOptions={mediaTypes:kind==='camera'?['images']:['images','videos'],quality:0.6,allowsEditing:false};
  const result=kind==='camera'?await Picker.launchCameraAsync(options):await Picker.launchImageLibraryAsync(options);
- if(result.canceled)return null;const a=result.assets[0];return read(a.uri,a.fileName??(a.type==='video'?'video.mp4':'foto.jpg'),a.mimeType??(a.type==='video'?'video/mp4':'image/jpeg'),a.fileSize,a.file);
+ if(result.canceled)return null;const a=result.assets[0];return read(a.uri,a.fileName??(a.type==='video'?'video.mp4':'foto.jpg'),a.mimeType??(a.type==='video'?'video/mp4':'image/jpeg'),a.fileSize,a.file,maxBytes);
 }
 export async function exportMedia(bytes:Uint8Array,name:string,mime:string){
  const safe=cleanName(name).replace(/^\.+/,'arquivo');

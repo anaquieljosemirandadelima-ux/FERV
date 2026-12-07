@@ -1,0 +1,27 @@
+name: FERV - WebRTC real no Chromium
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['src/lib/p2p*','src/lib/mediaCrypto.ts','tests/chat-v3/browser-p2p*','.github/workflows/ferv-p2p-browser.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  p2p:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          mkdir "$RUNNER_TEMP/ferv-p2p"
+          cp tests/chat-v3/browser-p2p.* src/lib/p2p*.ts src/lib/mediaCrypto.ts src/lib/chatCrypto.ts "$RUNNER_TEMP/ferv-p2p/"
+          cd "$RUNNER_TEMP/ferv-p2p"
+          npm init -y >/dev/null
+          npm pkg set type=module
+          npm install --save-exact --no-audit --no-fund playwright@1.56.1 esbuild@0.25.12 tweetnacl@1.0.3
+          node browser-p2p.mjs
