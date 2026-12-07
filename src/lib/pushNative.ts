@@ -25,7 +25,7 @@ export async function enablePush(uid:string){
 }
 export async function disablePush(uid:string){
  const token=await AsyncStorage.getItem(tokenKey(uid));if(token)await post('register',{token,enabled:false});
- await AsyncStorage.multiRemove([pref(uid),tokenKey(uid)]);
+ await AsyncStorage.multiRemove([pref(uid),tokenKey(uid)]);await Notifications.dismissAllNotificationsAsync().catch(()=>{});
 }
 export async function notifySocial(kind:'like'|'request'|'accepted',id:string){
  if(!chatV3Enabled||!chatV3Url)return;
@@ -34,4 +34,12 @@ export async function notifySocial(kind:'like'|'request'|'accepted',id:string){
 export function listenPushRefresh(uid:string,onError:()=>void){
  if(!pushSupported())return ()=>{};
  const sub=Notifications.addPushTokenListener(()=>{void pushEnabled(uid).then(on=>on?enablePush(uid):undefined).catch(onError);});return ()=>sub.remove();
+}
+
+export function listenNotificationTap(onTap:()=>void){
+ if(!pushSupported())return ()=>{};
+ let live=true;const act=(r:Notifications.NotificationResponse|null)=>{if(live&&r?.notification.request.content.data?.type==='ferv_activity'){onTap();void Notifications.clearLastNotificationResponseAsync();}};
+ const sub=Notifications.addNotificationResponseReceivedListener(act);void Notifications.getLastNotificationResponseAsync().then(act).catch(()=>{});
+ Notifications.setNotificationHandler({handleNotification:async()=>({shouldShowBanner:true,shouldShowList:true,shouldPlaySound:false,shouldSetBadge:false})});
+ return()=>{live=false;sub.remove();Notifications.setNotificationHandler(null);};
 }

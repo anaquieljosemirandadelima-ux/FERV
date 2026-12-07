@@ -116,7 +116,7 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
   tx.create(destination,{...envelope,ciphertextHash:hash(p.ciphertext)});
   tx.set(targetPath,{...target,pendingInbox:[...pending,{messageId:p.messageId,requestId:p.requestId,createdAt:time}]});
   tx.set('chatV3Wake/'+p.targetUid,{updatedAt:time,revision:randomBytes(16).toString('hex')});
-  if(!existingJob)tx.create(jobPath,{target:p.targetUid,actor:uid,requestId:p.requestId,kind:'message',status:'pending',createdAt:time,attempts:0});
+  if(!existingJob){tx.create(jobPath,{target:p.targetUid,actor:uid,requestId:p.requestId,kind:'message',status:'pending',createdAt:time,attempts:0});tx.create('users/'+p.targetUid+'/activity/message:'+job,{actor:uid,kind:'message',requestId:p.requestId,createdAt:time});}
   return {messageId:p.messageId,duplicate:false,createdAt:time,pushJob:job};
  }
  if(operation==='readEnvelope'||operation==='ackEnvelope'){
