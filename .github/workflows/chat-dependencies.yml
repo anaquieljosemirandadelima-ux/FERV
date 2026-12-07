@@ -25,11 +25,12 @@ jobs:
           const fs=require('fs');
           const p=require('./package.json');
           const versions=require('expo/bundledNativeModules.json');
-          for(const name of ['expo-crypto','expo-secure-store']){
+          for(const name of ['expo-sqlite']){
             if(!versions[name])throw new Error('SDK dependency version unavailable: '+name);
             p.dependencies[name]=versions[name];
           }
-          p.dependencies.tweetnacl='1.0.3';
+          p.dependencies['@open-e2ee/signal-protocol-sdk']='15.0.0';
+          p.dependencies.idb='8.0.3';
           fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
           JS
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
