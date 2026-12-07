@@ -56,7 +56,7 @@ function validate(operation,payload){
 function authority({auth,store,now=Date.now}){
  const account=uid=>'chatV3Accounts/'+uid;
  const device=(uid,id)=>account(uid)+'/devices/'+id;
- const challengePath=id=>'chatV3Challenges/'+id;
+ const challengePath=uid=>'chatV3Challenges/'+uid;
  const prekey=(uid,id,key)=>device(uid,id)+'/usedPublicKeys/'+key;
  async function user(token){
   // checkRevoked=true. Nunca aceitar UID fornecido pelo corpo da requisição.
@@ -74,7 +74,14 @@ function authority({auth,store,now=Date.now}){
   if(['first','resolveDevice','requestLink'].includes(operation))check(actor===null,'Device bootstrap must not have an actor');
   else validDevice(actor);
   const id=randomBytes(32).toString('hex'),challenge={id,uid:claims.uid,actor,operation,payloadHash:digest(payload),expiresAt:time+CHALLENGE_MS};
-  await store.atomic(async tx=>{const profile=await tx.get('users/'+claims.uid);check(profile,'Account not registered');tx.create(challengePath(id),challenge);});
+  await store.atomic(async tx=>{
+   const profile=await tx.get('users/'+claims.uid);check(profile,'Account not registered');
+   const path=challengePath(claims.uid),old=await tx.get(path);
+   const live=(old?.challenges??[]).filter(c=>c.expiresAt>=time);
+   const windowStart=Math.floor(time/60000)*60000,count=old?.windowStart===windowStart?(old.count??0):0;
+   check(count<120&&live.length<32,'Too many outstanding challenges');
+   tx.set(path,{challenges:[...live,challenge],windowStart,count:count+1});
+  });
   return challenge;
  }
  async function execute(token,challengeId,payload,signature,newSignature){
@@ -83,8 +90,8 @@ function authority({auth,store,now=Date.now}){
   // IDs são gerados exclusivamente no servidor. Valor estável durante retries da transação.
   const allocated=randomBytes(16).toString('hex');
   return store.atomic(async tx=>{
-   const time=now(),ch=await tx.get(challengePath(challengeId));
-   check(ch&&ch.uid===uid&&ch.expiresAt>=time&&!ch.usedAt,'Expired, unknown or consumed challenge');
+   const time=now(),bucket=await tx.get(challengePath(uid)),ch=bucket?.challenges?.find(c=>c.id===challengeId);
+   check(ch&&ch.uid===uid&&ch.expiresAt>=time,'Expired, unknown or consumed challenge');
    validate(ch.operation,payload);check(ch.payloadHash===digest(payload),'Challenge payload changed');
    const accountState=await tx.get(account(uid));
    const registered=await tx.get('users/'+uid);check(registered,'Account not registered');
@@ -133,6 +140,7 @@ function authority({auth,store,now=Date.now}){
     check(accountState.activeCount>1,'Cannot revoke the last active device');
     tx.set(device(uid,payload.target),{signingPublicKey:target.signingPublicKey,active:false,version:target.version,createdAt:target.createdAt,revokedAt:time});
     tx.set(account(uid),{...accountState,activeCount:accountState.activeCount-1,revision:accountState.revision+1,devices:(accountState.devices??[]).filter(id=>id!==payload.target)});
+    tx.set('chatV3Wake/'+uid,{updatedAt:time,revision:ch.id});
     result={revoked:payload.target};
    }else if(ch.operation==='rotate'){
     check(payload.version===actor.version+1,'Stale key version');
@@ -156,7 +164,7 @@ function authority({auth,store,now=Date.now}){
     result={deviceId:targetDevice,version:remote.version,signedPublicPrekey:remote.signedPublicPrekey,oneTimePublicPrekey};
    }
    else result=await relay.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
-   tx.set(challengePath(challengeId),{...ch,usedAt:time});
+   tx.set(challengePath(uid),{...bucket,challenges:bucket.challenges.filter(c=>c.id!==challengeId&&c.expiresAt>=time)});
    return result;
   });
  }

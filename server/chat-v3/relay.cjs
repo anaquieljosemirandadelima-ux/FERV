@@ -1,7 +1,7 @@
 'use strict';
 // Device-authenticated transport for direct-device ratchet messages.
 // No server-side decryption, no plaintext fields, no automatic V2 fallback.
-const {createHash}=require('node:crypto');
+const {createHash,randomBytes}=require('node:crypto');
 const assert=(condition,message)=>{if(!condition)throw new Error(message);};
 const exact=(value,keys)=>assert(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(','),'Invalid relay fields');
 const uint=(n,max=2147483647)=>Number.isSafeInteger(n)&&n>=1&&n<=max;
@@ -113,6 +113,7 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
   const pending=target.pendingInbox??[];assert(pending.length<200,'Recipient inbox full');
   tx.create(destination,{...envelope,ciphertextHash:hash(p.ciphertext)});
   tx.set(targetPath,{...target,pendingInbox:[...pending,{messageId:p.messageId,requestId:p.requestId,createdAt:time}]});
+  tx.set('chatV3Wake/'+p.targetUid,{updatedAt:time,revision:randomBytes(16).toString('hex')});
   return {messageId:p.messageId,duplicate:false,createdAt:time};
  }
  if(operation==='readEnvelope'||operation==='ackEnvelope'){

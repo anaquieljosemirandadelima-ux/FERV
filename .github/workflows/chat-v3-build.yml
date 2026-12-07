@@ -1,0 +1,27 @@
+name: FERV - compilacao JS Android e Web
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['src/lib/chatV3*','src/components/ChatV3Screen.tsx','src/app/chat/**','package.json','package-lock.json','app.json','.github/workflows/chat-v3-build.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [android, web]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Export JS bundle (no production credentials)
+        run: npx expo export --platform ${{ matrix.platform }}

@@ -255,5 +255,14 @@ service cloud.firestore {
     match /chatV3Challenges/{document=**} {
       allow read, write: if false;
     }
+
+    // Wake-up marker contains no message ID, sender or ciphertext.
+    match /chatV3Wake/{uid} {
+      allow get: if hasAccount() && isOwner(uid);
+      allow list, write: if false;
+    }
+    match /chatV3Limits/{document=**} {
+      allow read, write: if false;
+    }
   }
 }
