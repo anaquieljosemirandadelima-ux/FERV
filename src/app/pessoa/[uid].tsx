@@ -25,7 +25,7 @@ export default function Pessoa() {
   const [profile, setProfile] = useState<PublicProfile | null>(cached?.profile ?? null), [checked, setChecked] = useState(!!cached);
   const [menu, setMenu] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const likes = useRelations('likes', me), requests = useRelations('requests', me), favorites = usePrivateList('favorites', me);
-  const lock = useRef(false);
+  const lock = useRef(false), self = !!me && me === other;
   useEffect(() => {
     if (!other) return;
     return watchRelationProfile(other, (p) => { setProfile(p); setChecked(true); }, () => { setProfile(null); setChecked(true); });
@@ -75,17 +75,19 @@ export default function Pessoa() {
           <View style={[st.topBar, { top: insets.top + 12 }]}>
             <PressScale onPress={back} label="Voltar" style={st.topBtn}><Icon name="back" size={26} color="#FFFFFF" stroke={2.4} /></PressScale>
             <View style={{ flex: 1 }} />
+            {self ? null : <>
             <PressScale onPress={() => void act(() => setPrivateItem('favorites', me, other, !fav))} label={fav ? 'Remover dos favoritos' : 'Favoritar'} style={st.starBtn}>
               <Svg width={24} height={24} viewBox="0 0 24 24"><Path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" fill={fav ? C.yellow : 'none'} stroke={fav ? C.yellow : '#FFFFFF'} strokeWidth={2} strokeLinejoin="round" /></Svg>
             </PressScale>
-            <PressScale onPress={() => setMenu((v) => !v)} label="Mais opções" style={st.moreBtn}><Dots /></PressScale>
+            <PressScale onPress={() => setMenu((v) => !v)} label="Mais opções" style={st.moreBtn}><Dots /></PressScale></>}
           </View>
           <Enter kind="rise" style={st.nameBox}>
             <Text style={st.name} numberOfLines={1} adjustsFontSizeToFit>{profile.displayName}, {profile.age}</Text>
             {cached?.distance ? <View style={st.row}><Icon name="pin" size={18} color="#FFFFFF" /><Text style={st.distance}>{cached.distance} de você</Text></View> : null}
           </Enter>
         </View>
-        {menu ? <Enter kind="drop" style={st.menu}><PersonActions uid={me} other={other} favorite={fav} onBlocked={back} /></Enter> : null}
+        {menu && !self ? <Enter kind="drop" style={st.menu}><PersonActions uid={me} other={other} favorite={fav} onBlocked={back} /></Enter> : null}
+        {self ? <Enter kind="up" delay={60} style={st.actions}><PressScale onPress={() => router.push('/editar-perfil')} label="Editar perfil" style={st.talk}><Icon name="edit" size={22} stroke={2.2} /><Text style={st.talkText}>Editar perfil</Text></PressScale></Enter> : <>
         <Enter kind="up" delay={60} style={st.actions}>
           <PressScale onPress={talk} disabled={busy || talkOff} label={talkLabel} style={[st.talk, talkOff ? { backgroundColor: C.field } : null]}>
             {busy ? <ActivityIndicator color={C.ink} /> : <Icon name="chat" size={24} stroke={2.2} />}
@@ -96,6 +98,7 @@ export default function Pessoa() {
             <Svg width={26} height={26} viewBox="0 0 24 24"><Path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 8 2.8C20 15 12 20 12 20z" fill={liked ? C.ink : 'none'} stroke={C.ink} strokeWidth={2} strokeLinejoin="round" /></Svg>
           </PressScale>
         </Enter>
+        </>}
         {error ? <Text style={st.err}>{error}</Text> : null}
         {profile.bio ? <Enter kind="rise" delay={100} style={st.pad}><Text style={st.h2}>Sobre mim</Text><Text style={st.bio}>{profile.bio}</Text></Enter> : null}
         <Enter kind="rise" delay={130} style={st.facts}>
