@@ -5,7 +5,9 @@ import {doc,onSnapshot} from 'firebase/firestore';
 import {db} from '@/lib/firebase';
 import {useReducedMotion} from '@/lib/useReducedMotion';
 import {PrivacyShield} from '@/components/PrivacyShield';
-import {requestDeletion,type Restriction} from '@/lib/moderation';
+import {type Restriction} from '@/lib/moderation';
+import {deleteAccount,finishDeletionOnDevice} from '@/lib/accountDeletion';
+import {resumeLocalDeletions} from '@/lib/localDeletion';
 import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { ensureIdentity } from '@/lib/chatKeys';
 import { signOut } from '@/lib/googleSignIn';
@@ -26,6 +28,8 @@ function Gate() {
   const { status, error, reload, user } = useAuth();
   useEffect(()=>{if(!chatV3Enabled&&status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[status,user?.uid]);
   const [exitError,setExitError]=useState<string|null>(null);
+  const [localReady,setLocalReady]=useState(false),[localError,setLocalError]=useState(false),[localRetry,setLocalRetry]=useState(0);
+  useEffect(()=>{let live=true;setLocalReady(false);setLocalError(false);void resumeLocalDeletions().then(()=>{if(live)setLocalReady(true);}).catch(()=>{if(live)setLocalError(true);});return()=>{live=false;};},[localRetry]);
   const [exiting,setExiting]=useState(false),[deleteConfirm,setDeleteConfirm]=useState(''),[showDelete,setShowDelete]=useState(false);
   const path = usePathname(),reduced=useReducedMotion();
   const [restriction,setRestriction]=useState<Restriction|null>(null),[restrictionChecked,setRestrictionChecked]=useState(false),[restrictionError,setRestrictionError]=useState(false),[restrictionRetry,setRestrictionRetry]=useState(0);
@@ -33,6 +37,7 @@ function Gate() {
   const sensitive=path.startsWith('/chat/')||path.startsWith('/album/')||path==='/seguranca-conversas'||path==='/privacidade'||path==='/moderacao';
   const devPreview = __DEV__ && path.startsWith('/dev');
 
+  if(!localReady){return <Center><LogoTile size={80}/>{localError?<><Notice>Não foi possível concluir a limpeza local confirmada. Feche outras abas ou telas do FERV e tente novamente. Nenhum histórico de outras contas será apagado.</Notice><GhostButton title="Repetir limpeza" onPress={()=>setLocalRetry(v=>v+1)}/></>:<ActivityIndicator color={C.ink}/>}</Center>;}
   if (status === 'unconfigured' && !devPreview) {
     return (
       <Center>
@@ -57,7 +62,7 @@ function Gate() {
     );
   }
 
-  if(chatV3Enabled&&status==='ready'&&!devPreview&&(!restrictionChecked||restriction)){return <Center><LogoTile size={80}/><Text style={T.title}>{restriction?restriction.kind==='deletion_requested'?'Exclusão solicitada':'Conta restrita':restrictionError?'Não foi possível verificar sua conta':'Verificando conta'}</Text><Notice>{restriction?restriction.kind==='deletion_requested'?'Sua solicitação está registrada. O perfil está oculto e o acesso está restrito até o processamento.':'Seu acesso está suspenso. A decisão pode ser revista por um moderador autorizado.':'É necessária uma verificação segura da conta antes de continuar.'}</Notice>{restrictionError?<GhostButton title="Tentar novamente" onPress={()=>setRestrictionRetry(v=>v+1)}/>:null}{restriction?.kind==='suspended'?<><GhostButton title="Solicitar exclusão" danger onPress={()=>setShowDelete(v=>!v)}/>{showDelete?<><Notice>Digite EXCLUIR. A conta permanecerá restrita enquanto o servidor processa a solicitação. Se a autenticação estiver expirada, saia e entre novamente.</Notice><Field label="Confirme com EXCLUIR" value={deleteConfirm} onChangeText={setDeleteConfirm} maxLength={7} autoCapitalize="characters"/><PrimaryButton title="Confirmar exclusão" loading={exiting} disabled={deleteConfirm!=='EXCLUIR'} onPress={()=>{setExiting(true);void requestDeletion().then(()=>signOut()).catch(e=>setExitError(friendlyError(e))).finally(()=>setExiting(false));}}/></>:null}</>:null}<GhostButton title="Sair" onPress={()=>void signOut().catch(e=>setExitError(friendlyError(e)))}/>{exitError?<Text style={T.small}>{exitError}</Text>:null}</Center>;}
+  if(chatV3Enabled&&status==='ready'&&!devPreview&&(!restrictionChecked||restriction)){return <Center><LogoTile size={80}/><Text style={T.title}>{restriction?restriction.kind==='deletion_requested'?'Exclusão solicitada':'Conta restrita':restrictionError?'Não foi possível verificar sua conta':'Verificando conta'}</Text><Notice>{restriction?restriction.kind==='deletion_requested'?'Sua solicitação está registrada. O perfil está oculto e o acesso está restrito até o processamento.':'Seu acesso está suspenso. A decisão pode ser revista por um moderador autorizado.':'É necessária uma verificação segura da conta antes de continuar.'}</Notice>{restrictionError?<GhostButton title="Tentar novamente" onPress={()=>setRestrictionRetry(v=>v+1)}/>:null}{restriction?.kind==='suspended'?<><GhostButton title="Solicitar exclusão" danger onPress={()=>setShowDelete(v=>!v)}/>{showDelete?<><Notice>Digite EXCLUIR. A conta permanecerá restrita enquanto o servidor processa a solicitação. Se a autenticação estiver expirada, saia e entre novamente.</Notice><Field label="Confirme com EXCLUIR" value={deleteConfirm} onChangeText={setDeleteConfirm} maxLength={7} autoCapitalize="characters"/><PrimaryButton title="Confirmar exclusão" loading={exiting} disabled={deleteConfirm!=='EXCLUIR'} onPress={()=>{setExiting(true);void deleteAccount().catch(e=>setExitError(friendlyError(e))).finally(()=>setExiting(false));}}/></>:null}</>:null}{restriction?.kind==='deletion_requested'&&user?.uid?<PrimaryButton title="Finalizar limpeza neste aparelho e sair" loading={exiting} onPress={()=>{if(exiting)return;setExiting(true);setExitError(null);void finishDeletionOnDevice(user.uid).catch(e=>setExitError(friendlyError(e))).finally(()=>setExiting(false));}}/>:<GhostButton title="Sair" onPress={()=>void signOut().catch(e=>setExitError(friendlyError(e)))}/>}{exitError?<Text style={T.small}>{exitError}</Text>:null}</Center>;}
   return (
     <NotificationProvider><CallInviteProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: reduced?'none':'slide_from_right' }}>
       <Stack.Screen name="index" />

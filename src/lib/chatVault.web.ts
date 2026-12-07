@@ -41,3 +41,12 @@ export async function vaultSet(name:string,value:string){
  tx.oncomplete=()=>resolve();tx.onerror=()=>reject(new Error('Não foi possível salvar no cofre.'));tx.onabort=()=>reject(new Error('Não foi possível salvar no cofre.'));
  });
 }
+
+export async function vaultDelete(name:string){
+ if(!await vaultAvailable())throw new Error('Cofre indisponível.');
+ const db=await database();
+ await new Promise<void>((resolve,reject)=>{
+ const tx=db.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(name);
+ tx.oncomplete=()=>resolve();tx.onerror=()=>reject(new Error('Não foi possível limpar o cofre.'));tx.onabort=()=>reject(new Error('Não foi possível limpar o cofre.'));
+ });
+}

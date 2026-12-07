@@ -4,6 +4,7 @@ import * as Crypto from 'expo-crypto';
 import {Platform} from 'react-native';
 import {auth} from './firebase';
 import {openV3Store} from './chatV3Store';
+import {assertLocalDeletionNotPending} from './localDeletion';
 import {chatV3Url} from './chatV3Enabled';
 import {createChatV3Transport} from './chatV3Transport';
 import {ChatV3Runtime} from './chatV3Core';
@@ -19,8 +20,9 @@ function prepareRandom(){
 }
 function assertSession(uid:string){if(auth().currentUser?.uid!==uid)throw new Error('Sessão alterada.');}
 export async function openChatV3(uid:string){
- assertSession(uid);prepareRandom();const storage=await openV3Store(uid);
+ assertSession(uid);await assertLocalDeletionNotPending(uid);assertSession(uid);prepareRandom();const storage=await openV3Store(uid);
  try{
+  await assertLocalDeletionNotPending(uid);assertSession(uid);
   let identity=await storage.getIdentityKey();if(!identity){identity=await generateIdentityKeyPair();await storage.storeIdentityKey(identity);await storage.setLocalRegistrationId(identity.registrationId);}
   const seed=base64ToBytes(identity.signingKey.privateKey);if(seed.length!==32)throw new Error('Chave de assinatura inválida.');
   const transport=createChatV3Transport({url:chatV3Url,uid,seed,hash,getToken:async()=>{assertSession(uid);return auth().currentUser!.getIdToken();}});
