@@ -28,7 +28,7 @@ export default function Pessoa() {
   const lock = useRef(false);
   useEffect(() => {
     if (!other) return;
-    return watchRelationProfile(other, (p) => { setProfile(p); setChecked(true); }, () => setChecked(true));
+    return watchRelationProfile(other, (p) => { setProfile(p); setChecked(true); }, () => { setProfile(null); setChecked(true); });
   }, [other]);
 
   const liked = likes.sent.some((x) => x.to === other), fav = favorites.ids.includes(other);

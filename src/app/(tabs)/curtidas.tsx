@@ -10,7 +10,7 @@ import { Icon } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { PressScale, Screen } from '@/components/ui';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
-import { mutual, removeLike, sendLike, sendRequest } from '@/lib/social';
+import { mutual, removeLike, sendLike, sendRequest, setPrivateItem } from '@/lib/social';
 import { latestFirst, otherParty, visibleRelations } from '@/lib/interactions';
 import { rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
@@ -52,6 +52,7 @@ export default function Curtidas() {
       <FlatList key={tab} data={ids} keyExtractor={(id) => id} numColumns={2} columnWrapperStyle={{ gap: 12, paddingHorizontal: 20 }}
         contentContainerStyle={{ gap: 12, paddingTop: 14, paddingBottom: TAB_BAR_SPACE + 40 }}
         renderItem={({ item, index }) => <Enter kind="up" delay={Math.min(index, 10) * 50}><LikeTile uid={item} width={tileW} liked={rel.sent.some((x) => x.to === item)} onLike={() => void toggle(item)}
+          onRemove={tab === 'favorites' ? () => void setPrivateItem('favorites', uid, item, false).catch((e) => setError(friendlyError(e))) : rel.sent.some((x) => x.to === item) ? () => void removeLike(uid, item).catch((e) => setError(friendlyError(e))) : undefined}
           onOpen={(p) => { rememberPerson(item, { profile: p }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item } }); }} /></Enter>}
         ListEmptyComponent={loading ? <ActivityIndicator color={C.ink} style={{ marginTop: 40 }} /> : <Enter kind="fade" style={st.empty}>
           <View style={st.emptyIcon}><Icon name="heart" size={40} /></View>
@@ -69,9 +70,13 @@ export default function Curtidas() {
   );
 }
 
-function LikeTile({ uid, width, liked, onLike, onOpen }: { uid: string; width: number; liked: boolean; onLike: () => void; onOpen: (p: NonNullable<ReturnType<typeof useProfile>['profile']>) => void }) {
+function LikeTile({ uid, width, liked, onLike, onOpen, onRemove }: { uid: string; width: number; liked: boolean; onLike: () => void; onRemove?: () => void; onOpen: (p: NonNullable<ReturnType<typeof useProfile>['profile']>) => void }) {
   const { profile, checked } = useProfile(uid);
-  if (!profile) return checked ? null : <View style={{ width, height: 228, borderRadius: 20, backgroundColor: C.field }} />;
+  if (!profile && checked) return <View style={{ width, height: 228, borderRadius: 20, backgroundColor: C.field, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 12 }}>
+    <Icon name="user" size={36} color={C.muted} /><Text style={{ fontFamily: F.semibold, fontSize: 14, color: C.text2, textAlign: 'center' }}>Perfil indisponível</Text>
+    {onRemove ? <PressScale onPress={onRemove} label="Remover" style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: C.bg, justifyContent: 'center' }}><Text style={{ fontFamily: F.bold, fontSize: 13, color: C.ink }}>Remover</Text></PressScale> : null}
+  </View>;
+  if (!profile) return <View style={{ width, height: 228, borderRadius: 20, backgroundColor: C.field }} />;
   return <PhotoTile big width={width} height={228} name={profile.displayName} photo={profile.photoURL} detail={profile.age + ' anos'} liked={liked} onLike={onLike} onOpen={() => onOpen(profile)} />;
 }
 

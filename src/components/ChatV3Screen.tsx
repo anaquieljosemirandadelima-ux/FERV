@@ -92,7 +92,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  async function transfer(media:MediaPointer,send:boolean){if(!runtime||directAbort.current)return;const control=new AbortController();directAbort.current=control;setDirectConfirm(null);setDirectProgress(0);setDirectStatus(send?'Aguardando aceite no outro aparelho…':'Conectando ao outro aparelho…');try{await (send?sendDirect(runtime,id,peer,media,control.signal,setDirectProgress):receiveDirect(runtime,id,peer,media,control.signal,setDirectProgress));setDirectStatus('Transferência direta concluída.');}catch(e){setDirectStatus(friendlyError(e));}finally{directAbort.current=null;}}
  async function send(text:string){
   if(!runtime||!text.trim())return;
-  await act(async()=>{try{const result=await runtime.send(id,peer,text);setDraft('');if(result.error)setError(result.error);}finally{setRows(await runtime.history(id));}});
+  await act(async()=>{try{const result=await runtime.send(id,peer,text);setDraft(d=>d===text||d.trim()===text?'':d);if(result.error)setError(result.error);}finally{setRows(await runtime.history(id));}});
  }
  const ready=!!runtime&&!!device&&connected&&syncReady&&remotes.length>0&&remotes.every(d=>d.verified);
  const waitingPeer=!!runtime&&!!device&&connected&&syncReady&&remotes.length===0;

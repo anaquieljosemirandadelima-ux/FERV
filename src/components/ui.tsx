@@ -6,15 +6,19 @@ import {useReducedMotion} from '@/lib/useReducedMotion';
 import { Icon, type IconName } from './Icon';
 
 /** Botão que encolhe de leve ao tocar (mesmo efeito do protótipo). */
+const OUTER_KEYS = ['position', 'top', 'left', 'right', 'bottom', 'zIndex', 'flex', 'alignSelf', 'width', 'height', 'margin', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'marginHorizontal', 'marginVertical'] as const;
 export function PressScale({ onPress, children, style, disabled, label, role = 'button' }: {
   onPress?: () => void; children: ReactNode; style?: StyleProp<ViewStyle>; disabled?: boolean; label?: string; role?: 'button' | 'tab' | 'link';
 }) {
   const v = useRef(new Animated.Value(1)).current,reduced=useReducedMotion();
   const to = (n: number) => {if(reduced){v.stopAnimation();v.setValue(1);return;}Animated.spring(v, { toValue: n, useNativeDriver: false, speed: 40, bounciness: 6 }).start();};
+  // Posição e margens ficam no Pressable (área de toque); o resto no miolo animado.
+  const flat = (StyleSheet.flatten(style) ?? {}) as Record<string, unknown>, outer: Record<string, unknown> = {}, inner: Record<string, unknown> = { ...flat };
+  for (const k of OUTER_KEYS) if (flat[k] !== undefined) { outer[k] = flat[k]; if (k !== 'width' && k !== 'height' && k !== 'flex') delete inner[k]; else if (typeof flat[k] === 'string') inner[k] = '100%'; }
   return (
-    <Pressable onPress={onPress} disabled={disabled} onPressIn={() => to(0.94)} onPressOut={() => to(1)}
+    <Pressable onPress={onPress} disabled={disabled} onPressIn={() => to(0.94)} onPressOut={() => to(1)} style={outer as ViewStyle}
       accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}>
-      <Animated.View style={[style, { transform: [{ scale: v }] }]}>{children}</Animated.View>
+      <Animated.View style={[inner as ViewStyle, { transform: [{ scale: v }] }]}>{children}</Animated.View>
     </Pressable>
   );
 }

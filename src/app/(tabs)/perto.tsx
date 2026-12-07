@@ -92,7 +92,7 @@ export default function Perto() {
 
   let empty: React.ReactNode = null;
   if (!profile?.visible) empty = <EmptyState title="Seu perfil está oculto" text="Ative “Aparecer em Pessoas por perto” no seu perfil para ver e ser visto." cta="Abrir perfil" onPress={() => router.navigate('/(tabs)/perfil')} />;
-  else if (!hash && !discovery.loading) empty = discovery.pendingHide ? <ActivityIndicator color={C.ink} style={{ marginTop: 40 }} />
+  else if (!hash && !discovery.loading) empty = discovery.pendingHide ? (discovery.error && !discovery.busy ? <EmptyState title="Não foi possível desativar" text={discovery.error} cta="Tentar de novo" onPress={discovery.retry} /> : <ActivityIndicator color={C.ink} style={{ marginTop: 40 }} />)
     : <EmptyState title="Ative sua localização" text={'Sem ela, a aba Perto não mostra ninguém.\nOs outros veem só a sua distância aproximada.'} cta={discovery.busy ? 'Ativando…' : 'Ativar localização'} onPress={() => void discovery.locate()}
       secondary={discovery.error && Platform.OS !== 'web' ? 'Abrir configurações' : undefined} onSecondary={discovery.settings} />;
   else if (busy && !rows.length) empty = <ActivityIndicator color={C.ink} style={{ marginTop: 40 }} />;
