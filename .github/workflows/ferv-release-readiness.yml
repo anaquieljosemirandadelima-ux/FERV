@@ -1,0 +1,99 @@
+name: FERV - prontidao de liberacao (somente leitura)
+# Read-only checks of owner-configured secrets and variables. Prints only presence,
+# public certificate fingerprints and IAM permission names; never secret values.
+# No production write, IAM change, deploy, APK build or FCM send.
+on:
+  pull_request:
+    branches: [ferv-integracao, main]
+    paths: ['.github/workflows/ferv-release-readiness.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Secret and variable presence
+        env:
+          RUNTIME: ${{ secrets.FERV_CHAT_V3_SERVICE_ACCOUNT_JSON }}
+          RULES: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
+          SIGNING: ${{ secrets.FERV_ANDROID_SIGNING }}
+          GSJ: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          V3_ENABLED: ${{ vars.EXPO_PUBLIC_FERV_CHAT_V3_ENABLED }}
+          V3_URL: ${{ vars.EXPO_PUBLIC_FERV_CHAT_V3_URL }}
+        run: |
+          for n in RUNTIME RULES SIGNING GSJ; do if [ -n "${!n}" ]; then s=PRESENT; else s=MISSING; fi; echo "::notice title=FERV secret::$n $s"; done
+          echo "::notice title=FERV variable::EXPO_PUBLIC_FERV_CHAT_V3_ENABLED=${V3_ENABLED:-UNSET}"
+          echo "::notice title=FERV variable::EXPO_PUBLIC_FERV_CHAT_V3_URL=${V3_URL:-UNSET}"
+      - name: Runtime credential IAM probe (testIamPermissions only)
+        continue-on-error: true
+        env:
+          RUNTIME: ${{ secrets.FERV_CHAT_V3_SERVICE_ACCOUNT_JSON }}
+        run: |
+          node --input-type=module <<'JS'
+          import {createSign} from 'node:crypto';
+          const note=(t,m)=>console.log(`::notice title=${t}::${m}`);
+          if(!process.env.RUNTIME){note('FERV IAM','runtime credential MISSING');process.exit(1);}
+          let c;try{c=JSON.parse(process.env.RUNTIME);}catch{note('FERV IAM','runtime credential is not valid JSON');process.exit(1);}
+          note('FERV IAM','project='+c.project_id+' type='+c.type+' account_domain_ok='+String(c.client_email?.endsWith('@fervo-c7b72.iam.gserviceaccount.com'))+' has_key='+String(!!c.private_key));
+          if(c.project_id!=='fervo-c7b72'||!c.private_key||!c.client_email){note('FERV IAM','credential not usable for fervo-c7b72');process.exit(1);}
+          const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),now=Math.floor(Date.now()/1000);
+          const body=enc({alg:'RS256',typ:'JWT'})+'.'+enc({iss:c.client_email,scope:'https://www.googleapis.com/auth/cloud-platform',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+300});
+          const assertion=body+'.'+createSign('RSA-SHA256').update(body).sign(c.private_key).toString('base64url');
+          const t=await fetch('https://oauth2.googleapis.com/token',{method:'POST',body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion}),signal:AbortSignal.timeout(20000)});
+          note('FERV IAM','token exchange HTTP '+t.status);if(!t.ok)process.exit(1);
+          const {access_token}=await t.json();
+          const permissions=['firebaseauth.users.get','firebaseauth.users.delete','datastore.entities.get','datastore.entities.list','datastore.entities.create','datastore.entities.update','datastore.entities.delete','cloudmessaging.messages.create','firebaserules.rulesets.create','firebaserules.releases.update'];
+          const r=await fetch('https://cloudresourcemanager.googleapis.com/v1/projects/fervo-c7b72:testIamPermissions',{method:'POST',headers:{Authorization:'Bearer '+access_token,'Content-Type':'application/json'},body:JSON.stringify({permissions}),signal:AbortSignal.timeout(20000)});
+          note('FERV IAM','testIamPermissions HTTP '+r.status);if(!r.ok)process.exit(1);
+          const g=new Set((await r.json()).permissions||[]);
+          note('FERV IAM','GRANTED: '+(permissions.filter(p=>g.has(p)).join(' ')||'none'));
+          note('FERV IAM','MISSING: '+(permissions.filter(p=>!g.has(p)).join(' ')||'none'));
+          JS
+      - name: Signing key matches Firebase Android OAuth
+        continue-on-error: true
+        env:
+          FERV_ANDROID_SIGNING: ${{ secrets.FERV_ANDROID_SIGNING }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 <<'PY'
+          import os,json,base64,hashlib,tempfile,subprocess
+          from pathlib import Path
+          note=lambda m:print('::notice title=FERV signing::'+m)
+          env=os.environ
+          if not env.get('FERV_ANDROID_SIGNING'): note('FERV_ANDROID_SIGNING MISSING'); raise SystemExit(1)
+          try: s=json.loads(env['FERV_ANDROID_SIGNING'])
+          except Exception: note('secret is not valid JSON'); raise SystemExit(1)
+          note('fields present: '+' '.join(k for k in ['keystore_base64','alias','password'] if s.get(k)))
+          with tempfile.TemporaryDirectory() as tmp:
+              p=Path(tmp)/'k.p12'
+              try: p.write_bytes(base64.b64decode(s['keystore_base64'],validate=True))
+              except Exception: note('keystore_base64 invalid'); raise SystemExit(1)
+              r=subprocess.run(['keytool','-exportcert','-alias',s['alias'],'-keystore',str(p),'-storepass:env','KP'],env=dict(env,KP=s['password']),capture_output=True)
+              if r.returncode: note('keytool could not open keystore/alias (wrong password, alias or format)'); raise SystemExit(1)
+          sha1=hashlib.sha1(r.stdout).hexdigest(); note('certificate SHA-1 '+sha1); note('certificate SHA-256 '+hashlib.sha256(r.stdout).hexdigest())
+          cfg=json.loads(env['GOOGLE_SERVICES_JSON'] if env.get('GOOGLE_SERVICES_JSON') else Path('config/firebase/android/google-services.json').read_text())
+          note('google-services source: '+('secret' if env.get('GOOGLE_SERVICES_JSON') else 'repository')+' project='+cfg['project_info']['project_id'])
+          hashes=[c.get('android_info',{}).get('certificate_hash','').replace(':','').lower() for cl in cfg['client'] if cl['client_info']['android_client_info']['package_name']=='com.fervo.app' for c in cl.get('oauth_client',[]) if c.get('client_type')==1]
+          note('SHA-1 registered in Firebase Android OAuth: '+('YES' if sha1 in hashes else 'NO'))
+          if sha1 not in hashes: raise SystemExit(1)
+          PY
+      - name: Relay prerequisite probe (anonymous 401 only)
+        continue-on-error: true
+        env:
+          EXPO_PUBLIC_FIREBASE_PROJECT_ID: fervo-c7b72
+          EXPO_PUBLIC_FERV_CHAT_V3_ENABLED: ${{ vars.EXPO_PUBLIC_FERV_CHAT_V3_ENABLED }}
+          EXPO_PUBLIC_FERV_CHAT_V3_URL: ${{ vars.EXPO_PUBLIC_FERV_CHAT_V3_URL }}
+        run: |
+          if out=$(node scripts/verify-release.cjs --probe 2>&1); then echo "::notice title=FERV relay::PASS $out"; else echo "::notice title=FERV relay::FAIL $out"; exit 1; fi
