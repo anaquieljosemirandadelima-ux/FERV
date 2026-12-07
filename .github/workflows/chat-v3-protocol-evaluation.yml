@@ -1,0 +1,29 @@
+name: FERV - avaliacao isolada de protocolo ratchet
+on:
+  push:
+    branches: [ferv-integracao]
+    paths:
+      - 'tests/chat-v3/**'
+      - '.github/workflows/chat-v3-protocol-evaluation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Evaluate exact SDK version without changing app dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/ferv-protocol"
+          cp tests/chat-v3/protocol-smoke.mjs "$RUNNER_TEMP/ferv-protocol/"
+          cd "$RUNNER_TEMP/ferv-protocol"
+          npm init -y >/dev/null
+          npm install --save-exact --ignore-scripts --omit=optional --no-audit --no-fund --legacy-peer-deps @open-e2ee/signal-protocol-sdk@15.0.0
+          node protocol-smoke.mjs

@@ -1,0 +1,6 @@
+# Avaliação de motor de protocolo (não ativar em produção)
+A versão 15.0.0 do SDK OpenE2EE é candidata para o Expo 58 e web; licença MIT OR Apache-2.0 na versão consultada. O fornecedor declara ausência de auditoria independente e incompatibilidade de wire format com Signal Messenger. Não comercializar como implementação oficial do Signal. Consultado: https://github.com/open-e2ee/signal-protocol-js e https://docs.open-e2ee.dev/start/choosing-adapters.
+
+O workflow separado instala somente a versão fixada em diretório temporário e verifica a comunicação entre três identidades de teste, sem dados de usuários, credenciais de produção ou relay contratado. Não adiciona dependências ao APK. Testes em memória não são armazenamento seguro persistente e não demonstram prova de sigilo futuro.
+
+A integração real exige um relay autenticado completo, bundles compostos com pré-chaves EC e KEM, consumo atômico, fanout por aparelho, persistência SQLCipher no Android e armazenamento isolado no navegador, teste de envio concorrente e migração de histórico. O registro experimental V3 existente não atende sozinho ao contrato do SDK. Não publicar até concluir esses requisitos, validar compatibilidade nativa e obter revisão independente. O chat V2 e o histórico existente não são alterados neste teste.
