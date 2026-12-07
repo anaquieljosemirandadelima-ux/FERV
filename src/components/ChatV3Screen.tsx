@@ -6,6 +6,7 @@ import {BackHeader,Field,GhostButton,Notice,PrimaryButton,Screen} from '@/compon
 import {openChatV3,type ChatV3Runtime,type LocalChatMessage} from '@/lib/chatV3Runtime';
 import {ChatMediaActions} from '@/components/ChatMediaActions';
 import {exportMedia,type PickedMedia} from '@/lib/mediaPicker';
+import {watchPresence} from '@/lib/notificationState';
 import {watchChatWake} from '@/lib/chatV3Wake';
 import {type RemoteDevice} from '@/lib/chatV3Transport';
 import {getAcceptedContact,watchPreferences,savePreferences,type Preferences} from '@/lib/chat';
@@ -17,7 +18,7 @@ type Remote={device:RemoteDevice;verified:boolean;code:string};
 let closing:Promise<unknown>=Promise.resolve();
 export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  const uid=useAuth().user?.uid??'',router=useRouter();
- const [runtime,setRuntime]=useState<ChatV3Runtime|null>(null),[peer,setPeer]=useState(''),[name,setName]=useState('Conversa'),[registered,setRegistered]=useState(false),[device,setDevice]=useState<string|null>(null);
+ const [runtime,setRuntime]=useState<ChatV3Runtime|null>(null),[peer,setPeer]=useState(''),[name,setName]=useState('Conversa'),[online,setOnline]=useState(false),[registered,setRegistered]=useState(false),[device,setDevice]=useState<string|null>(null);
  const [rows,setRows]=useState<LocalChatMessage[]>([]),[remotes,setRemotes]=useState<Remote[]>([]),[links,setLinks]=useState<Link[]>([]),[own,setOwn]=useState<RemoteDevice[]>([]),[prefs,setPrefs]=useState<Preferences>({muted:false,archived:false});
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[draft,setDraft]=useState(''),[status,setStatus]=useState(''),[connected,setConnected]=useState(false),[syncReady,setSyncReady]=useState(false),[options,setOptions]=useState(false),[approval,setApproval]=useState(''),[retry,setRetry]=useState(0);
  const lock=useRef(false),validity=useRef(0),scroll=useRef<ComponentRef<typeof ScrollView>>(null);
@@ -37,6 +38,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   return()=>{active=false;++validity.current;stop?.();closing=task.then(()=>instance?.close()).catch(()=>{});};
  },[uid,id,retry]);
  useEffect(()=>{if(!uid||!id)return;return watchPreferences(uid,id,setPrefs,e=>setError(friendlyError(e)));},[uid,id]);
+ useEffect(()=>{setOnline(false);if(!peer)return;return watchPresence(peer,setOnline);},[peer]);
  async function update(rt:ChatV3Runtime,other:string,receive=true){
   const g=validity.current;
   await rt.maintain();
@@ -64,7 +66,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  async function refreshDevices(){if(!runtime)return;const a=await runtime.listOwnDevices(),b=await runtime.listLinks();setOwn(a.devices);setLinks(b.links);}
  async function preference(p:Preferences){await savePreferences(uid,id,p);setPrefs(p);}
  const ready=!!runtime&&!!device&&connected&&syncReady&&remotes.length>0&&remotes.every(d=>d.verified);
- return <Screen edges={['top','bottom']}><BackHeader title={name} onBack={()=>router.canGoBack()?router.back():router.replace('/(tabs)/conversas')} right={<GhostButton title="Opções" onPress={()=>setOptions(v=>!v)}/>}/>
+ return <Screen edges={['top','bottom']}><BackHeader title={online?name+' · Online':name} onBack={()=>router.canGoBack()?router.back():router.replace('/(tabs)/conversas')} right={<GhostButton title="Opções" onPress={()=>setOptions(v=>!v)}/>}/>
  <KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':undefined} style={{flex:1}}>
  <ScrollView ref={scroll} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled">
  {loading?<Text style={T.small}>Abrindo armazenamento criptografado…</Text>:null}

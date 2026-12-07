@@ -62,6 +62,7 @@ function Gate() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="editar-perfil" />
         <Stack.Screen name="chat/[id]" />
+        <Stack.Screen name="album/[id]" />
         <Stack.Screen name="seguranca-conversas" />
       </Stack.Protected>
       <Stack.Protected guard={__DEV__}>
