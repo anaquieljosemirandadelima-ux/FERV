@@ -20,14 +20,17 @@ beforeEach(async()=>{
   await setDoc(doc(db,'requests','alice:bob'),{from:'alice',to:'bob',status:'accepted'});
  });
  // A transação de teste usa o emulador real, com privilégios do backend.
- service=authority({auth:testAuth,now:()=>clock,store:{atomic:fn=>env.withSecurityRulesDisabled(ctx=>{
+ service=authority({auth:testAuth,now:()=>clock,store:{atomic:async fn=>{
+  let result;
+  await env.withSecurityRulesDisabled(async ctx=>{
   const d=ctx.firestore();
-  return runTransaction(d,tx=>fn({
+  result=await runTransaction(d,tx=>fn({
    get:async path=>{const s=await tx.get(doc(d,path));return s.exists()?s.data():null;},
    create:(path,value)=>tx.set(doc(d,path),value),
    set:(path,value)=>tx.set(doc(d,path),value)
   }));
- })}});
+ });return result;
+ }}});
 });
 afterAll(()=>env.cleanup());
 async function perform(uid,operation,actor,payload,who,other){
