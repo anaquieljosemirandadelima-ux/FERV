@@ -1,0 +1,43 @@
+name: FERV - resolver correcoes de dependencias
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['.github/workflows/ferv-audit-remediation.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Resolve compatible patches without executing dependencies
+        run: |
+          set -e
+          cp package-lock.json "$RUNNER_TEMP/original-lock.json"
+          npm audit --omit=dev --json > "$RUNNER_TEMP/before.json" || true
+          npm audit fix --package-lock-only --ignore-scripts --no-fund --legacy-peer-deps > "$RUNNER_TEMP/fix.txt" 2>&1 || true
+          npm audit --omit=dev --json > "$RUNNER_TEMP/after.json" || true
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const read=p=>JSON.parse(fs.readFileSync(p,'utf8'));
+          for(const n of ['before','after']){
+            const v=read(process.env.RUNNER_TEMP+'/'+n+'.json');
+            console.log('FERV_AUDIT '+n+' '+JSON.stringify(v.metadata?.vulnerabilities??{}));
+            for(const [name,d] of Object.entries(v.vulnerabilities??{}))if(['high','critical'].includes(d.severity))console.log('FERV_FINDING '+n+' '+JSON.stringify({name,severity:d.severity,range:d.range,via:d.via,fixAvailable:d.fixAvailable}));
+          }
+          const old=read(process.env.RUNNER_TEMP+'/original-lock.json'),next=read('package-lock.json');
+          const root=read('package.json');
+          console.log('FERV_PACKAGE '+JSON.stringify(root.dependencies));
+          for(const k of new Set([...Object.keys(old.packages),...Object.keys(next.packages)])){
+            const a=old.packages[k],b=next.packages[k];
+            if(JSON.stringify(a)!==JSON.stringify(b))console.log('FERV_LOCK_CHANGE '+JSON.stringify([k,b??null]));
+          }
+          console.log('FERV_LOCK_END');
+          JS
