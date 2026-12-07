@@ -6,6 +6,7 @@ on:
       - 'tests/chat-v3/**'
       - 'src/lib/chatV3Core.ts'
       - 'src/lib/mediaCrypto.ts'
+      - 'src/lib/callProtocol.ts'
       - 'src/lib/chatV3Transport.ts'
       - 'server/chat-v3/**'
       - '.github/workflows/chat-v3-protocol-evaluation.yml'
@@ -26,7 +27,7 @@ jobs:
       - name: Evaluate exact SDK version without changing app dependencies
         run: |
           mkdir -p "$RUNNER_TEMP/ferv-protocol"
-          cp tests/chat-v3/*.mjs tests/chat-v3/*.ts server/chat-v3/*.cjs src/lib/chatV3Core.ts src/lib/chatV3Transport.ts src/lib/chatCrypto.ts src/lib/mediaCrypto.ts "$RUNNER_TEMP/ferv-protocol/"
+          cp tests/chat-v3/*.mjs tests/chat-v3/*.ts server/chat-v3/*.cjs src/lib/chatV3Core.ts src/lib/chatV3Transport.ts src/lib/chatCrypto.ts src/lib/mediaCrypto.ts src/lib/callProtocol.ts "$RUNNER_TEMP/ferv-protocol/"
           cd "$RUNNER_TEMP/ferv-protocol"
           npm init -y >/dev/null
           npm pkg set type=module

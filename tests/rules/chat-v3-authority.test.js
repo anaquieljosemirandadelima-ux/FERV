@@ -146,3 +146,10 @@ test('chamada não atendida expira e não permite aceitar fora do prazo',async()
  expect((await perform('bob','callPoll',bid,{callId},b)).state).toBe('missed');
  await expect(perform('bob','callAccept',bid,{callId,answer,proof:proof('answer',answer,b)},b)).rejects.toThrow(/not ringing/);
 });
+
+test('conta suspensa não pode emitir desafios e contato suspenso não pode receber chamadas',async()=>{
+ const a=identity(),b=identity(),aid=await first('alice',a),bid=await first('bob',b);
+ await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore(),'accountRestrictions','bob'),{kind:'suspended',createdAt:clock}));
+ await expect(perform('bob','listOwnDevices',bid,{},b)).rejects.toThrow(/restricted/);
+ await expect(perform('alice','listPeerDevices',aid,{targetUid:'bob',requestId:'alice:bob'},a)).rejects.toThrow(/restricted/);
+});

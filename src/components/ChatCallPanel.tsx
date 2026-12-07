@@ -9,12 +9,13 @@ import type {RemoteDevice} from '@/lib/chatV3Transport';
 import {Screen,PrimaryButton,GhostButton,Notice,PressScale} from './ui';
 import {CallVideo} from './CallVideo';
 import {Icon} from './Icon';
+import {useReducedMotion} from '@/lib/useReducedMotion';
 import {friendlyError} from '@/lib/errors';
 import {C,T} from '@/theme';
 type Session={control:AbortController;id?:string;media?:CallPeer;remote:RemoteDevice;incoming:boolean;mode:CallMode;polling:boolean;answerApplied:boolean;accepted:boolean;startedAt?:number;lastPoll?:number};
 type Props={runtime:ChatV3Runtime;requestId:string;peer:string;name:string;ready:boolean;remotes:{device:RemoteDevice;verified:boolean}[];disabled:boolean};
 export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disabled}:Props){
- const invite=useCallInvite(),incoming=invite?.requestId===requestId&&invite.deviceId===runtime.deviceId&&invite.other===peer?invite:null;
+ const reduced=useReducedMotion(),invite=useCallInvite(),incoming=invite?.requestId===requestId&&invite.deviceId===runtime.deviceId&&invite.other===peer?invite:null;
  const [confirm,setConfirm]=useState<CallMode|null>(null),[selected,setSelected]=useState<string|null>(null),[shown,setShown]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState(''),[mode,setMode]=useState<CallMode>('audio'),[local,setLocal]=useState<Stream|null>(null),[remote,setRemote]=useState<Stream|null>(null),[mic,setMic]=useState(true),[camera,setCamera]=useState(true),[seconds,setSeconds]=useState(0);
  const session=useRef<Session|null>(null),mounted=useRef(true);
  function stop(reason:string,notify=true){
@@ -34,6 +35,7 @@ export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disable
   if(c.state==='accepted'){
    if(!s.accepted){s.accepted=true;s.startedAt=c.acceptedAt??Date.now();setPhase('Conectando…');}
    if(!s.incoming&&!s.answerApplied&&c.answer&&s.media){await s.media.applyAnswer(c.answer);s.answerApplied=true;}
+   if(s.media?.connectionState==='connected')setPhase('Em chamada');
   }
  }
  async function poll(s:Session){if(!valid(s)||!s.id||s.polling||(s.accepted&&s.lastPoll&&Date.now()-s.lastPoll<20000))return;s.polling=true;s.lastPoll=Date.now();try{const c=await runtime.pollCall(s.id);await checkState(s,c);}catch(e){if(valid(s))stop(friendlyError(e));}finally{s.polling=false;}}
@@ -57,7 +59,7 @@ export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disable
  {incoming&&!shown?<View style={{gap:7}}><Notice>{incoming.mode==='video'?'Chamada de vídeo':'Chamada de áudio'} recebida. Atenda somente se reconhecer o contato. A conexão direta pode revelar seu IP ao outro aparelho.</Notice><PrimaryButton title="Atender" disabled={!ready||disabled} onPress={()=>void accept()}/><GhostButton title="Recusar" onPress={()=>void runtime.endCall(incoming.callId,true).catch(e=>setError(friendlyError(e)))}/></View>:null}
  {confirm&&!shown?<View style={{gap:6}}><Notice>O microfone{confirm==='video'?' e a câmera':''} serão ativados. A conexão direta pode revelar seu IP ao contato e depende da rede.</Notice>{trusted.length>1?trusted.map(d=><GhostButton key={d.device.deviceId} title={(selected===d.device.deviceId?'Selecionado: ':'Aparelho: ')+d.device.deviceId.slice(0,10)} onPress={()=>setSelected(d.device.deviceId)}/>):null}<PrimaryButton title="Confirmar chamada" disabled={disabled} onPress={()=>{const d=trusted.find(x=>x.device.deviceId===selected);if(d)void start(confirm,d.device);}}/><GhostButton title="Cancelar" onPress={()=>setConfirm(null)}/></View>:null}
  {error?<Text style={[T.small,{color:C.danger}]}>{error}</Text>:null}
- <Modal visible={shown} animationType="slide" onRequestClose={()=>{stop('Chamada encerrada');setShown(false);}}><Screen edges={['top','bottom']}><ScrollView contentContainerStyle={st.modal}><Text style={[T.small,{textAlign:'center'}]}>FERV · {mode==='video'?'Vídeo':'Áudio'}</Text><Text style={[T.title,{textAlign:'center'}]}>{name}</Text><Text accessibilityLiveRegion="polite" style={[T.body,{textAlign:'center'}]}>{phase}</Text>{phase==='Em chamada'?<Text style={[T.small,{textAlign:'center'}]}>{Math.floor(seconds/60).toString().padStart(2,'0')}:{(seconds%60).toString().padStart(2,'0')}</Text>:null}
+ <Modal visible={shown} animationType={reduced?"none":"slide"} onRequestClose={()=>{stop('Chamada encerrada');setShown(false);}}><Screen edges={['top','bottom']}><ScrollView contentContainerStyle={st.modal}><Text style={[T.small,{textAlign:'center'}]}>FERV · {mode==='video'?'Vídeo':'Áudio'}</Text><Text style={[T.title,{textAlign:'center'}]}>{name}</Text><Text accessibilityLiveRegion="polite" style={[T.body,{textAlign:'center'}]}>{phase}</Text>{phase==='Em chamada'?<Text style={[T.small,{textAlign:'center'}]}>{Math.floor(seconds/60).toString().padStart(2,'0')}:{(seconds%60).toString().padStart(2,'0')}</Text>:null}
  {mode==='video'?<View style={{gap:8}}><CallVideo stream={remote}/><CallVideo stream={local} local small video={camera}/></View>:<><View style={st.avatar}><Icon name="phone" size={48} color={C.ink}/></View><CallVideo stream={remote} video={false}/></>}
  {session.current?.media?<><GhostButton title={mic?'Silenciar microfone':'Ativar microfone'} onPress={()=>{session.current?.media?.setMic(!mic);setMic(!mic);}}/>{mode==='video'?<GhostButton title={camera?'Desativar câmera':'Ativar câmera'} onPress={()=>{session.current?.media?.setCamera(!camera);setCamera(!camera);}}/>:null}</>:null}
  <GhostButton danger title={session.current?'Encerrar chamada':'Fechar'} onPress={()=>{stop('Chamada encerrada');setShown(false);}}/><Text style={[T.small,{textAlign:'center'}]}>Conexão direta WebRTC. Sem gravação pelo FERV.</Text></ScrollView></Screen></Modal>

@@ -33,13 +33,13 @@ function moderation({auth,db,now=Date.now}){
    check(r&&id(r.to)&&r.to!==actor,'Report unavailable');
    const ref=db.doc('moderationReviews/'+p.reportId),previous=await tx.get(ref),old=previous.data();
    const restriction=db.doc('accountRestrictions/'+r.to),snapshot=await tx.get(restriction),existing=snapshot.data();
-   const profile=db.doc('profiles/'+r.to),target=await tx.get(profile);
+   const profile=db.doc('profiles/'+r.to),target=await tx.get(profile),privacy=await tx.get(db.doc('privacyRequests/'+r.to));
    if(p.decision==='reinstate')check(old?.decision==='suspend'&&existing?.kind==='suspended'&&existing.reportId===p.reportId,'Restriction does not belong to this report');
    else {check(!old,'Report already reviewed');if(p.decision==='suspend')check(!existing&&target.exists,'Account already restricted or unavailable');}
    if(p.decision==='suspend'){
     tx.set(restriction,{kind:'suspended',reportId:p.reportId,createdAt:time});tx.update(profile,{visible:false});
     tx.delete(db.doc('discoveries/'+r.to));tx.delete(db.doc('presence/'+r.to));
-   }else if(p.decision==='reinstate')tx.delete(restriction);
+   }else if(p.decision==='reinstate'){if(privacy.exists)tx.set(restriction,{kind:'deletion_requested',createdAt:time});else tx.delete(restriction);}
    const review={decision:p.decision,actor,at:time};
    tx.set(ref,review);
    tx.create(db.doc('moderationAudit/'+auditId),{reportId:p.reportId,target:r.to,actor,decision:p.decision,note:p.note.trim(),at:time,previous:old?.decision??null});

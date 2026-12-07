@@ -83,6 +83,11 @@ try{
  const reshared=await a.sendMedia(requestId,'bob',{data:raw,name:'novo.png',mime:'image/png'},'al1');assert.equal(reshared.status,'sent',reshared.error);await b.receive(requestId,'alice');const newPointer=(await b.history(requestId)).find(x=>x.id===reshared.id)?.media;assert.ok(newPointer);assert.deepEqual(await b.downloadMedia(newPointer),raw);
  const direct=await a.directMedia(requestId,'bob',{data:raw,name:'direto.png',mime:'image/png'});assert.equal(direct.status,'sent',direct.error);await b.receive(requestId,'alice');const pointer=(await b.history(requestId)).find(x=>x.id===direct.id)?.media;assert.ok(pointer);assert.equal(pointer.transport,'p2p');
  await a.p2pOffer(requestId,'bob',direct.media!,'v=0\r\no=test-offer');const signal=await b.p2pRead(pointer);assert.equal(signal.sourceDevice,a.deviceId);await b.p2pAnswer(pointer,'v=0\r\no=test-answer');assert.ok((await a.p2pRead(direct.media!)).answer);await b.persistDirect(pointer,await a.directData(direct.media!));assert.deepEqual(await b.downloadMedia(pointer),raw);await a.p2pClose(direct.media!);await assert.rejects(b.p2pRead(pointer));
+ const call=await a.startCall(requestId,'bob',bd,'video','v=0\r\no=call-offer');assert.equal(call.state,'ringing');
+ const ringing=await b.pollCall(call.callId);await b.checkCallPeer(ringing,'alice',requestId,ad);assert.equal(ringing.offer,call.offer);
+ const answered=await b.acceptCall(ringing,'alice',requestId,ad,'v=0\r\no=call-answer');assert.equal(answered.state,'accepted');
+ const remoteAnswer=await a.pollCall(call.callId);await a.checkCallPeer(remoteAnswer,'bob',requestId,bd);assert.equal(remoteAnswer.answer,'v=0\r\no=call-answer');
+ assert.equal((await a.endCall(call.callId)).state,'ended');
  const linked=await party('bob','b2');
  const resolve=await linked.resolve();assert.equal(resolve.deviceId,null);assert.equal(resolve.registered,true);
  await linked.requestLink();await b.approveLink(linked.publicKey);await linked.resolve();await linked.maintain();

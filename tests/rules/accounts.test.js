@@ -351,3 +351,17 @@ test('convite de chamada particular; SDP e locks exclusivos do servidor',async()
  await assertSucceeds(getDoc(marker(a)));await assertFails(getDoc(marker(b)));await assertFails(setDoc(marker(a),{state:'accepted'}));
  for(const p of ['chatV3Calls','chatV3CallSlots'])await assertFails(getDoc(doc(a,p,'ana')));
 });
+
+test('restrição impede usar o app ou editar visibilidade; somente backend modera',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const restriction=db=>doc(db,'accountRestrictions','ana');
+ await assertFails(setDoc(restriction(a),{kind:'suspended'}));await assertFails(setDoc(restriction(b),{kind:'suspended'}));
+ await env.withSecurityRulesDisabled(ctx=>setDoc(restriction(ctx.firestore()),{kind:'suspended',createdAt:1}));
+ await assertSucceeds(getDoc(restriction(a)));await assertFails(getDoc(restriction(b)));
+ await assertFails(getDoc(doc(b,'profiles','ana')));await assertFails(getDoc(doc(a,'profiles','bia')));
+ await assertFails(updateDoc(doc(a,'profiles','ana'),{visible:true,updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(doc(a,'likes','ana:bia'),{from:'ana',to:'bia',createdAt:serverTimestamp()}));
+ for(const collection of ['moderationReviews','moderationAudit','privacyRequests'])await assertFails(setDoc(doc(a,collection,'ana'),{state:'fake'}));
+ await assertFails(getDoc(doc(a,'moderationAudit','x')));
+});
