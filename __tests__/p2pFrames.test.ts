@@ -1,0 +1,4 @@
+import {directFrame,directCollector,DIRECT_CHUNK} from '@/lib/p2pFrames';
+import {mediaDigest} from '@/lib/mediaCrypto';
+test('transferência direta verifica sequência, tamanho e digest',()=>{const d=new Uint8Array(DIRECT_CHUNK+43).fill(9),r=directCollector(d.length,mediaDigest(d));expect(r.push(directFrame(d,0))).toBeNull();expect(r.push(directFrame(d,1))).toBeNull();expect(r.push(JSON.stringify({type:'finish'}))).toEqual(d);expect(r.progress()).toBe(1);});
+test('recusa blocos repetidos, arquivo incompleto e adulterado',()=>{const d=new Uint8Array(80).fill(2),r=directCollector(d.length,mediaDigest(d));expect(()=>r.push(directFrame(d,1))).toThrow();expect(()=>r.push(JSON.stringify({type:'finish'}))).toThrow();const other=new Uint8Array(80).fill(3);r.push(directFrame(other,0));expect(()=>r.push(JSON.stringify({type:'finish'}))).toThrow();});
