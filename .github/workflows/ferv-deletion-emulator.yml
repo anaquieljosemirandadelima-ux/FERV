@@ -2,7 +2,9 @@ name: FERV - exclusao no emulador Firebase
 on:
   push:
     branches: [ferv-integracao]
-    paths: ['server/chat-v3/deletion.cjs','tests/chat-v3/deletion.emulator.cjs','firestore.indexes.json','.github/workflows/ferv-deletion-emulator.yml']
+    paths: ['server/chat-v3/deletion.cjs','server/chat-v3/retention.cjs','server/chat-v3/package-lock.json','tests/chat-v3/deletion.emulator.cjs','tests/chat-v3/vercel.emulator.cjs','server/chat-v3/vercel.cjs','server/chat-v3/config.cjs','server/chat-v3/admin-handler.cjs','api/**','firestore.indexes.json','.github/workflows/ferv-deletion-emulator.yml']
+  pull_request:
+    branches: [ferv-integracao, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,5 +23,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - run: npm install --prefix server/chat-v3 --ignore-scripts --no-audit --no-fund
+      - run: npm ci --prefix server/chat-v3 --ignore-scripts --no-audit --no-fund
       - run: npx --yes --package firebase-tools firebase emulators:exec --project demo-ferv-deletion --only auth,firestore --config firebase.json "node tests/chat-v3/deletion.emulator.cjs"
+      - run: npx --yes --package firebase-tools firebase emulators:exec --project demo-ferv-vercel --only auth,firestore --config firebase.json "node tests/chat-v3/vercel.emulator.cjs"

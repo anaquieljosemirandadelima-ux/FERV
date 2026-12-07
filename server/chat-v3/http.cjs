@@ -19,8 +19,11 @@ function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderat
   const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization??'')?.[1];
   if(!token)return send(401,{error:'Authentication required'});
   if(!String(req.headers['content-type']??'').startsWith('application/json'))return send(415,{error:'JSON required'});
+  let allowed;
+  // Invalid, expired or revoked ID tokens are an authentication failure, not a bad request.
+  try{allowed=await rateLimit(req,token);}catch(e){return String(e?.code??'').startsWith('auth/')?send(401,{error:'Authentication required'}):send(503,{error:'Service unavailable'});}
+  if(!allowed)return send(429,{error:'Try again later'});
   try{
-   if(!await rateLimit(req,token))return send(429,{error:'Try again later'});
    let input;
    if(req.body!==undefined){
     const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body);

@@ -2,6 +2,8 @@ name: FERV integration checks
 on:
   push:
     branches: [ferv-integracao]
+  pull_request:
+    branches: [ferv-integracao, main]
   workflow_dispatch:
 permissions:
   contents: read

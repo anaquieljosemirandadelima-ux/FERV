@@ -2,7 +2,9 @@ name: FERV - testes de moderacao e privacidade
 on:
   push:
     branches: [ferv-integracao]
-    paths: ['server/chat-v3/moderation.cjs','server/chat-v3/deletion.cjs','tests/chat-v3/moderation.smoke.cjs','tests/chat-v3/deletion.smoke.cjs','.github/workflows/ferv-moderation-test.yml']
+    paths: ['server/chat-v3/moderation.cjs','server/chat-v3/deletion.cjs','server/chat-v3/http.cjs','server/chat-v3/start.cjs','tests/chat-v3/http.smoke.cjs','tests/chat-v3/vercel.smoke.cjs','server/chat-v3/vercel.cjs','server/chat-v3/config.cjs','api/**','vercel.json','tests/chat-v3/moderation.smoke.cjs','tests/chat-v3/deletion.smoke.cjs','.github/workflows/ferv-moderation-test.yml']
+  pull_request:
+    branches: [ferv-integracao, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,4 +19,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: node tests/chat-v3/moderation.smoke.cjs && node tests/chat-v3/deletion.smoke.cjs
+      - run: node tests/chat-v3/moderation.smoke.cjs && node tests/chat-v3/deletion.smoke.cjs && node tests/chat-v3/http.smoke.cjs && node tests/chat-v3/vercel.smoke.cjs

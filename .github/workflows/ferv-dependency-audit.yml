@@ -2,7 +2,9 @@ name: FERV - auditoria de dependencias
 on:
   push:
     branches: [ferv-integracao]
-    paths: ['package.json','package-lock.json','server/chat-v3/package.json','.github/workflows/ferv-dependency-audit.yml']
+    paths: ['package.json','package-lock.json','server/chat-v3/package.json','server/chat-v3/package-lock.json','.github/workflows/ferv-dependency-audit.yml']
+  pull_request:
+    branches: [ferv-integracao, main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,7 +25,7 @@ jobs:
           npm audit --omit=dev --audit-level=high --json > "$RUNNER_TEMP/app-audit.json"
           APP=$?
           cd server/chat-v3
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           LOCK=$?
           npm audit --omit=dev --audit-level=high --json > "$RUNNER_TEMP/backend-audit.json"
           BACK=$?

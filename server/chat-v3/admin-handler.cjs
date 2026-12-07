@@ -24,6 +24,6 @@ function createAdminHandler({auth,db,messaging,enabled=false,allowedOrigins=[],d
  }
  const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push,moderation:moderation({auth,db}),discovery:discoveryService({auth,db})});
  const deletion=deletionWorker({auth,db,enabled:enabled&&deletionEnabled});handle.drainDeletion=()=>deletion.drain();
- handle.drainPush=()=>push.drain();handle.drainCalls=()=>drainCalls(db);handle.drainRetention=()=>enabled?drainRetention(db):Promise.resolve();return handle;
+ handle.drainPush=()=>push.drain();handle.drainCalls=()=>drainCalls(db);handle.drainRetention=()=>enabled?drainRetention(db):Promise.resolve(0);return handle;
 }
 module.exports={createAdminHandler};

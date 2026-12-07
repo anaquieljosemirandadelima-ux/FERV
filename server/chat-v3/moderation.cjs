@@ -31,7 +31,10 @@ function moderation({auth,db,now=Date.now}){
   const auditId=randomUUID(),time=now();
   return db.runTransaction(async tx=>{
    const source=db.doc('reports/'+p.reportId),s=await tx.get(source),r=s.data();
-   check(r&&id(r.to)&&r.to!==actor,'Report unavailable');
+   // A moderator cannot decide a report filed by or against their own account.
+   check(r&&id(r.to)&&r.to!==actor&&r.from!==actor,'Report unavailable');
+   // Re-check the actor at the write point to close the race with a concurrent suspension.
+   const actorRestriction=await tx.get(db.doc('accountRestrictions/'+actor));check(!actorRestriction.exists,'Moderator account restricted');
    const ref=db.doc('moderationReviews/'+p.reportId),previous=await tx.get(ref),old=previous.data();
    const restriction=db.doc('accountRestrictions/'+r.to),snapshot=await tx.get(restriction),existing=snapshot.data();
    const profile=db.doc('profiles/'+r.to),target=await tx.get(profile),privacy=await tx.get(db.doc('privacyRequests/'+r.to));

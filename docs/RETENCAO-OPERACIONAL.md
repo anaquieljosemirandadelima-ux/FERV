@@ -11,3 +11,5 @@ Regras técnicas implementadas; não é uma declaração de conformidade jurídi
 - Células de descoberta com 24 horas e registros de presença com cinco minutos são removidos pelo worker, usando as janelas já existentes no aplicativo. A transação confirma o prazo novamente antes de apagar e preserva dados renovados.
 
 - Arquivos temporários em texto claro: apagar cópias de mídia selecionada e gravações após leitura/descarte, remover prévias/exportações temporárias ao fechar e limpar pastas de cache descartáveis do FERV/Expo no início frio antes de montar telas. Arquivos originais da galeria, documentos externos e bancos criptografados nunca entram nessa limpeza. Não é garantia de sobrescrita forense de armazenamento flash.
+
+- Jobs de push concluídos ou abandonados: metadados (ator, alvo, estado) removidos 48 h após a criação, pois a entrega só é permitida por 24 h. Jobs com lease ativo são preservados. Proposta de retenção de registros de segurança e textos públicos: [PRIVACIDADE-TERMOS-PROPOSTA.md](PRIVACIDADE-TERMOS-PROPOSTA.md) (não aprovada).
