@@ -34,3 +34,5 @@ jobs:
           for(const p of permissions)console.log('FERV_PERMISSION '+p+' '+(granted.has(p)?'GRANTED':'MISSING'));
           console.log('Read-only check complete. No production write, IAM modification, data read or FCM send.');
           JS
+
+# Repeat permission verification after user configuration.
