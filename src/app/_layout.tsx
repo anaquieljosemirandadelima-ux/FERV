@@ -26,9 +26,9 @@ export const unstable_settings = { anchor: 'index' };
 
 function Gate() {
   const { status, error, reload, user } = useAuth();
-  useEffect(()=>{if(!chatV3Enabled&&status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[status,user?.uid]);
   const [exitError,setExitError]=useState<string|null>(null);
   const [localReady,setLocalReady]=useState(false),[localError,setLocalError]=useState(false),[localRetry,setLocalRetry]=useState(0);
+  useEffect(()=>{if(localReady&&!chatV3Enabled&&status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[localReady,status,user?.uid]);
   useEffect(()=>{let live=true;setLocalReady(false);setLocalError(false);void resumeLocalDeletions().then(()=>{if(live)setLocalReady(true);}).catch(()=>{if(live)setLocalError(true);});return()=>{live=false;};},[localRetry]);
   const [exiting,setExiting]=useState(false),[deleteConfirm,setDeleteConfirm]=useState(''),[showDelete,setShowDelete]=useState(false);
   const path = usePathname(),reduced=useReducedMotion();
