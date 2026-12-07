@@ -3,6 +3,8 @@ on:
   push:
     branches: [ferv-integracao]
     paths: ['server/chat-v3/**','tests/chat-v3/push.smoke.cjs','.github/workflows/ferv-push-test.yml']
+  pull_request:
+    branches: [ferv-integracao, main]
   workflow_dispatch:
 permissions:
   contents: read

@@ -27,6 +27,18 @@ async function expireToken(db,ref,time){
   if(a.exists)tx.set(owner,{...a.data(),tokens:(a.data().tokens??[]).filter(id=>id!==ref.id)});return true;
  });
 }
+// Push events are only deliverable for 24 h; dispatch skips older jobs. Remove finished
+// or abandoned job metadata after 48 h so the outbox does not grow indefinitely.
+const PUSH_JOB_AGE=2*86400000;
+async function expirePushJob(db,ref,time){
+ if(!/^chatV3PushJobs\/[^/]+$/.test(ref.path))return false;
+ return db.runTransaction(async tx=>{
+  const s=await tx.get(ref),v=s.data();
+  if(!v||!Number.isSafeInteger(v.createdAt)||v.createdAt>time-PUSH_JOB_AGE)return false;
+  if(v.status==='sending'&&Number.isSafeInteger(v.leaseUntil)&&v.leaseUntil>time)return false;
+  tx.delete(ref);return true;
+ });
+}
 // Existing visibility/presence windows also bound persisted location metadata.
 const transientWindows={discoveries:{field:'updatedAt',age:86400000},presence:{field:'activeAt',age:300000}};
 async function expireTransient(db,ref,time){
@@ -39,8 +51,8 @@ async function expireTransient(db,ref,time){
  });
 }
 async function drainRetention(db,time=Date.now()){
- const q=[['media',db.collectionGroup('items').where('cleanupAt','<=',time),expireMedia],['p2p',db.collectionGroup('sessions').where('expiresAt','<=',time),expireSignal],['tokens',db.collection('chatV3PushTokens').where('expiresAt','<=',time),expireToken]];
+ const q=[['media',db.collectionGroup('items').where('cleanupAt','<=',time),expireMedia],['p2p',db.collectionGroup('sessions').where('expiresAt','<=',time),expireSignal],['tokens',db.collection('chatV3PushTokens').where('expiresAt','<=',time),expireToken],['pushJobs',db.collection('chatV3PushJobs').where('createdAt','<=',time-PUSH_JOB_AGE),expirePushJob]];
  for(const [name,rule] of Object.entries(transientWindows))q.push([name,db.collection(name).where(rule.field,'<=',new Date(time-rule.age)),expireTransient]);
  for(const [,query,fn] of q){const s=await query.limit(PAGE).get();for(const d of s.docs)await fn(db,d.ref,time);}
 }
-module.exports={expireMedia,expireSignal,expireToken,expireTransient,drainRetention};
+module.exports={expireMedia,expireSignal,expireToken,expirePushJob,expireTransient,drainRetention,PUSH_JOB_AGE};

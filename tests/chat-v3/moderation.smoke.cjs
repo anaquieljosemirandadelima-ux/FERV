@@ -13,6 +13,13 @@ const s=moderation({auth,db,now:()=>t});
  roles.admin=false;await assert.rejects(s.list('admin',{after:null}),/Moderator/);roles.admin=true;
  rows.set('accountRestrictions/admin',{kind:'suspended'});await assert.rejects(s.list('admin',{after:null}),/restricted/);rows.delete('accountRestrictions/admin');
  const p={reportId:'bia:ana',decision:'suspend',note:'Denúncia revisada'};
+ // A moderator cannot decide a report they filed.
+ rows.set('users/admin',{});rows.set('profiles/admin',{visible:true});rows.set('reports/admin:ana',{from:'admin',to:'ana',reason:'spam',createdAt:{toMillis:()=>t}});
+ await assert.rejects(s.review('admin',{...p,reportId:'admin:ana'}),/Report unavailable/);rows.delete('reports/admin:ana');
+ // Suspension committed between the role check and the write is re-checked inside the transaction.
+ const originalTx=db.runTransaction;db.runTransaction=async fn=>{rows.set('accountRestrictions/admin',{kind:'suspended'});try{return await originalTx(fn);}finally{rows.delete('accountRestrictions/admin');}};
+ await assert.rejects(s.review('admin',p),/restricted/);db.runTransaction=originalTx;
+ assert.ok(!rows.has('accountRestrictions/ana'));
  await assert.rejects(s.review('old',p),/Recent/);
  await assert.rejects(s.review('ana',p),/Moderator/);
  await s.review('admin',p);assert.equal(rows.get('accountRestrictions/ana').kind,'suspended');assert.equal(rows.get('profiles/ana').visible,false);assert.ok(!rows.has('discoveries/ana')&&!rows.has('presence/ana'));
@@ -24,6 +31,7 @@ const s=moderation({auth,db,now:()=>t});
  assert.equal((await s.listPrivacy('admin',{after:null})).rows[0].state,'pending');
  await s.review('admin',{...p,decision:'reinstate'});assert.equal(rows.get('accountRestrictions/ana').kind,'deletion_requested');
  assert.equal([...rows.keys()].filter(k=>k.startsWith('moderationAudit/')).length,2);
+ assert.equal(rows.get('profiles/admin').visible,true);
  assert.equal(rows.get('reports/bia:ana').reason,'spam');
- console.log('PASS: role revocation, fresh authentication, report review, suspension, immutable audit, deletion request and restriction preservation.');
+ console.log('PASS: role revocation, fresh authentication, report review, suspension, self-filed report refusal, write-point restriction recheck, immutable audit, deletion request and restriction preservation.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

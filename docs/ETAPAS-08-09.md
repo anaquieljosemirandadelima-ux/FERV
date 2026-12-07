@@ -17,3 +17,12 @@ Novos pins têm namespace inequívoco, índice registrado antes da escrita, limp
 
 ## Auditoria de dependências
 A resolução validada no run 47845547739 obteve zero avisos npm audit --omit=dev, 91 testes de aplicação, TypeScript e exportação Web aprovados. As versões resolvidas foram incorporadas ao lockfile. Nova CI sobre o commit integrado é necessária. Isso não substitui auditoria criptográfica, testes físicos nem configuração administrativa real. Retenção jurídica e dados legados não identificáveis permanecem explicitamente pendentes.
+
+## Revisão de segurança do servidor (fase 09, dez/2026)
+- Moderador não decide denúncia feita por ele mesmo; restrição do moderador é rechecada dentro da transação de escrita (corrida com suspensão simultânea).
+- HTTP: token inválido, expirado ou revogado retorna 401 (antes 400); falha do limitador retorna 503 sem detalhes.
+- Inicialização: gate, projeto e credencial validados antes de carregar o Firebase Admin; credencial de outro projeto é recusada; timeouts de requisição/cabeçalho limitados.
+- Retenção: jobs de push com mais de 48 h removidos.
+- Backend com `package-lock.json` versionado e `npm ci` nos workflows; auditoria runtime e completa: 0 avisos.
+- Novo teste `tests/chat-v3/http.smoke.cjs`; workflows também rodam em pull request.
+Pendências externas inalteradas: credencial Admin de execução, relay HTTPS, Vercel, assinatura, testes físicos, revisão criptográfica independente e aprovação da política.

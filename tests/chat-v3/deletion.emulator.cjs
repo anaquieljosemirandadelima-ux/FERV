@@ -6,7 +6,7 @@ const {initializeApp,deleteApp}=requireAdmin('firebase-admin/app');
 const {getAuth}=requireAdmin('firebase-admin/auth');
 const {getFirestore}=requireAdmin('firebase-admin/firestore');
 const {deletionWorker,scans,rootNames}=require('../../server/chat-v3/deletion.cjs');
-const {expireMedia,expireSignal,expireToken,drainRetention}=require('../../server/chat-v3/retention.cjs');
+const {expireMedia,expireSignal,expireToken,expirePushJob,drainRetention,PUSH_JOB_AGE}=require('../../server/chat-v3/retention.cjs');
 // Fail closed: no actual project or remote service can be used in this test.
 for(const key of ['FIRESTORE_EMULATOR_HOST','FIREBASE_AUTH_EMULATOR_HOST'])assert.match(process.env[key]??'',/^(127\.0\.0\.1|localhost):\d+$/);
 const app=initializeApp({projectId:'demo-ferv-deletion'}),db=getFirestore(app),auth=getAuth(app);
@@ -50,11 +50,18 @@ const put=(p,d)=>db.doc(p).set(d);
  put('discoveries/expired',{geohash:'7pk3x',updatedAt:new Date(now-86400001)}),
  put('discoveries/live',{geohash:'7pk3x',updatedAt:new Date(now)}),
  put('presence/expired',{visible:true,activeAt:new Date(now-300001)}),
- put('presence/live',{visible:true,activeAt:new Date(now)})
+ put('presence/live',{visible:true,activeAt:new Date(now)}),
+ put('chatV3PushJobs/oldsent',{status:'sent',createdAt:now-PUSH_JOB_AGE-1,actor:'x',target:'y'}),
+ put('chatV3PushJobs/oldpending',{status:'pending',createdAt:now-PUSH_JOB_AGE-1,actor:'x',target:'y'}),
+ put('chatV3PushJobs/recent',{status:'sent',createdAt:now,actor:'x',target:'y'}),
+ put('chatV3PushJobs/leased',{status:'sending',createdAt:now-PUSH_JOB_AGE-1,leaseUntil:now+600000,actor:'x',target:'y'})
  ]);
  await drainRetention(db,Date.now());
  for(const p of ['discoveries/expired','presence/expired'])assert.equal((await db.doc(p).get()).exists,false,p);
- for(const p of ['discoveries/live','presence/live'])assert.equal((await db.doc(p).get()).exists,true,p);
+ for(const p of ['discoveries/live','presence/live','chatV3PushJobs/recent','chatV3PushJobs/leased'])assert.equal((await db.doc(p).get()).exists,true,p);
+ for(const p of ['chatV3PushJobs/oldsent','chatV3PushJobs/oldpending'])assert.equal((await db.doc(p).get()).exists,false,p);
+ assert.equal(await expirePushJob(db,db.doc('chatV3PushJobs/recent'),Date.now()),false);
+ assert.equal(await expirePushJob(db,db.doc('chatV3PushTokens/live'),Date.now()),false);
  assert.equal((await db.doc('chatV3Media/'+c).get()).data().used,50);
  assert.equal((await db.doc('chatV3Media/'+c+'/items/old/chunks/0').get()).exists,false);
  assert.equal((await db.doc('chatV3Media/'+c+'/items/upload').get()).exists,false);
@@ -66,6 +73,6 @@ const put=(p,d)=>db.doc(p).set(d);
  assert.equal(await expireMedia(db,db.doc('chatV3Media/'+c+'/items/keep'),Date.now()),false);
  assert.equal(await expireSignal(db,db.doc('chatV3P2P/'+c+'/sessions/live'),Date.now()),false);
  assert.equal(await expireToken(db,db.doc('chatV3PushTokens/live'),Date.now()),false);
- console.log('PASS: operational retention, expired upload and ciphertext cleanup, quota adjustment, active album/signal/token preservation.');
+ console.log('PASS: operational retention, expired upload and ciphertext cleanup, quota adjustment, active album/signal/token preservation, finished push job expiry.');
  console.log('PASS: real Firebase Auth and Firestore emulators, recursive purge, related transport, retained third-party data, auth deletion.');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{await db.terminate();await deleteApp(app);});
