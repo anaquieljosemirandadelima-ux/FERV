@@ -31,6 +31,7 @@ jobs:
           }
           p.dependencies['@open-e2ee/signal-protocol-sdk']='15.0.0';
           p.dependencies.idb='8.0.3';
+          p.dependencies['react-native-webrtc']='155.0.2';
           fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
           JS
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
