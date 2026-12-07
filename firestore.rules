@@ -98,7 +98,7 @@ service cloud.firestore {
       allow delete: if hasAccount() && resource.data.from == request.auth.uid;
     }
     match /requests/{id} {
-      allow get: if relationParty(resource.data);
+      allow get: if relationKeyParty(id) && (resource == null || relationParty(resource.data));
       allow list: if relationParty(resource.data) && request.query.limit <= 100;
       allow create: if validRelation(id,request.resource.data)
         && request.resource.data.keys().hasOnly(['from','to','status','createdAt','updatedAt'])

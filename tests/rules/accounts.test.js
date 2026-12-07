@@ -1,6 +1,6 @@
 // Testes das regras do Firestore. Rodam no emulador: veja o README.
 const { assertFails, assertSucceeds, initializeTestEnvironment } = require('@firebase/rules-unit-testing');
-const { collection, doc, getDoc, getDocs, limit, query, where, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, writeBatch } = require('firebase/firestore');
+const { collection, doc, getDoc, getDocs, limit, query, where, serverTimestamp, setDoc, Timestamp, updateDoc, deleteDoc, writeBatch, runTransaction } = require('firebase/firestore');
 const { readFileSync } = require('fs');
 const path = require('path');
 
@@ -230,4 +230,43 @@ test('bloqueio impede novos favoritos, solicitações, álbuns e mensagens; den�
  await assertFails(setDoc(doc(b,'requests','bia:ana'),{from:'bia',to:'ana',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(doc(b,'reports','bia:ana'),{from:'bia',to:'ana',reason:'harassment',createdAt:serverTimestamp()}));
  await assertFails(getDoc(doc(a,'reports','bia:ana')));
+});
+
+test('fluxo transacional real cria uma solicitação única em ambas as direções',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));await signup('caio',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore(),c=env.authenticatedContext('caio').firestore();
+ async function send(store,from,to){
+   const ref=doc(store,'requests',from+':'+to),reverse=doc(store,'requests',to+':'+from);
+   return runTransaction(store,async tx=>{
+     const own=await tx.get(ref),incoming=await tx.get(reverse);
+     if(own.exists()||incoming.exists())return;
+     tx.set(ref,{from,to,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+   });
+ }
+ await assertSucceeds(send(a,'ana','bia'));
+ await assertSucceeds(send(a,'ana','bia'));
+ await assertSucceeds(send(b,'bia','ana'));
+ expect((await getDoc(doc(a,'requests','ana:bia'))).data().status).toBe('pending');
+ expect((await getDoc(doc(b,'requests','bia:ana'))).exists()).toBe(false);
+ await assertFails(send(c,'ana','bia'));
+ await assertSucceeds(runTransaction(b,async tx=>{
+   const ref=doc(b,'requests','ana:bia');const snap=await tx.get(ref);
+   expect(snap.data().status).toBe('pending');
+   tx.update(ref,{status:'accepted',updatedAt:serverTimestamp()});
+ }));
+ await assertFails(runTransaction(a,async tx=>{
+   const ref=doc(a,'requests','ana:bia');await tx.get(ref);tx.delete(ref);
+ }));
+});
+test('fluxo transacional de curtida e denúncia pode ser repetido sem duplicar registros',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const like=doc(a,'likes','ana:bia'),report=doc(a,'reports','ana:bia');
+ for(let i=0;i<2;i++){
+   await assertSucceeds(runTransaction(a,async tx=>{if(!(await tx.get(like)).exists())tx.set(like,{from:'ana',to:'bia',createdAt:serverTimestamp()});}));
+   await assertSucceeds(runTransaction(a,async tx=>{if(!(await tx.get(report)).exists())tx.set(report,{from:'ana',to:'bia',reason:'spam',createdAt:serverTimestamp()});}));
+ }
+ expect((await getDoc(like)).exists()).toBe(true);
+ expect((await getDoc(report)).data().reason).toBe('spam');
+ await assertFails(getDoc(doc(b,'reports','ana:bia')));
 });
