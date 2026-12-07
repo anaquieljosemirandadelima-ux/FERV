@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { C, F, R, S, T } from '@/theme';
 import {useReducedMotion} from '@/lib/useReducedMotion';
@@ -140,5 +140,22 @@ export function Toggle({ value, onChange, label, disabled }: { value: boolean; o
 }
 const s2 = StyleSheet.create({
   track: { width: 52, height: 32, borderRadius: 16, padding: 3, justifyContent: 'center' },
+  sheetBg: { flex: 1, backgroundColor: 'rgba(17,24,39,.4)' },
+  sheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, gap: 12, maxHeight: '85%' },
+  grip: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: '#D1D5DB', marginBottom: 4 },
   knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#FFFFFF', shadowColor: '#111827', shadowOpacity: 0.3, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
 });
+
+/** Folha que sobe de baixo, com fundo escurecido (".sheet" do protótipo). */
+export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+  return (
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={s2.sheetBg} onPress={onClose} accessibilityLabel="Fechar" />
+      <SafeAreaView edges={['bottom']} style={s2.sheet}>
+        <View style={s2.grip} />
+        {title ? <Text style={[T.sheetTitle, { marginBottom: 4 }]}>{title}</Text> : null}
+        {children}
+      </SafeAreaView>
+    </Modal>
+  );
+}
