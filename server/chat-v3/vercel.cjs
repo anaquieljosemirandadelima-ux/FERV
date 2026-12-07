@@ -11,7 +11,13 @@ function createVercelAdapter({env=process.env,runtime=createRuntime,now=Date.now
  let handle=null,failed=false,lastSlice=-Infinity;
  function get(){
   if(handle||failed)return handle;
-  try{handle=runtime(loadConfig(env));}catch{failed=true;}
+  try{handle=runtime(loadConfig(env));}
+  catch(e){
+   failed=true;
+   // Never log raw values: JSON.parse messages can quote part of the credential.
+   const why=e instanceof SyntaxError?'FERV_CHAT_V3_SERVICE_ACCOUNT_JSON is not valid JSON':e?.code==='MODULE_NOT_FOUND'?'dependency missing: '+String(e.message).split('\n')[0]:e instanceof Error&&/^(Chat V3 disabled|Firebase project ID required|Service account belongs|Only exact HTTPS origins)/.test(e.message)?e.message:'runtime init failed ('+(e?.code??e?.name??'unknown')+')';
+   console.error('[chat-v3] startup refused: '+why);
+  }
   return handle;
  }
  const json=(res,status,data)=>{res.statusCode=status;res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');res.end(JSON.stringify(data));};
