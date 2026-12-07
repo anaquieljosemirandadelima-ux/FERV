@@ -1,7 +1,7 @@
 name: FERV - prontidao de liberacao (somente leitura)
 # Read-only checks of owner-configured secrets and variables. Prints only presence,
 # public certificate fingerprints and IAM permission names; never secret values.
-# Re-run: any change to this file in a same-repository pull request triggers it.
+# Re-run: any change to this file in a same-repository pull request triggers it (no secret values are printed).
 # No production write, IAM change, deploy, APK build or FCM send.
 on:
   pull_request:
