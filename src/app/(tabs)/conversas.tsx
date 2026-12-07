@@ -11,6 +11,7 @@ import { PressScale, Screen } from '@/components/ui';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
 import { acceptedContacts, otherParty, requestTime, visibleRelations } from '@/lib/interactions';
 import { normalizeSearch } from '@/lib/discovery';
+import { watchRelationProfile } from '@/lib/social';
 import { C, F } from '@/theme';
 
 // Conversas igual ao protótipo: título grande, botão de solicitações com contador, busca e lista com foto.
@@ -23,6 +24,13 @@ export default function Conversas() {
   const incoming = received.filter((x) => x.status === 'pending').length;
   const all = blocks.loading || blocks.error ? [] : acceptedContacts(uid, [...sent, ...received]);
   const archivedCount = all.filter((r) => !!prefs[r.id]?.archived).length;
+  const others = all.map((r) => otherParty(uid, r)).sort().join(',');
+  // Nomes para a busca carregados para todas as conversas, não só as linhas já desenhadas.
+  useEffect(() => {
+    const ids = others ? others.split(',') : [];
+    const stops = ids.map((id) => watchRelationProfile(id, (p) => setNames((x) => (p && x[id] !== p.displayName ? { ...x, [id]: p.displayName } : x)), () => {}));
+    return () => stops.forEach((s) => s());
+  }, [others]);
   const query = normalizeSearch(q);
   const rows = all.filter((r) => !!prefs[r.id]?.archived === archived).filter((r) => !query || normalizeSearch(names[otherParty(uid, r)] ?? '').includes(query));
   const loading = rel.loading || blocks.loading;
@@ -51,7 +59,6 @@ export default function Conversas() {
           return (
             <Enter kind="up" delay={Math.min(index, 10) * 50}>
               <ContactRow uid={other} time={requestTime(item)} subtitle={p?.muted ? 'Silenciada · toque para abrir' : 'Toque para conversar'} muted={p?.muted} last={index === rows.length - 1}
-                onName={(n) => setNames((x) => x[other] === n ? x : { ...x, [other]: n })}
                 onPress={() => router.push({ pathname: '/chat/[id]', params: { id: item.id } })} />
             </Enter>
           );

@@ -51,7 +51,15 @@ export default function Solicitacoes() {
 
 function RequestCard({ r, mine, busy, onOpen, onAccept, onDecline, onCancel }: { r: Relation; mine: boolean; busy: boolean; onOpen: (uid: string) => void; onAccept: () => void; onDecline: () => void; onCancel: () => void }) {
   const other = mine ? r.to : r.from, { profile, checked } = useProfile(other);
-  if (checked && !profile) return null;
+  if (checked && !profile) {
+    // Perfil oculto ou excluído: a solicitação continua podendo ser cancelada ou recusada.
+    return (
+      <View style={st.card}>
+        <Text style={st.meta}>Perfil indisponível · {shortTime(requestTime(r))}</Text>
+        <PressScale onPress={mine ? onCancel : onDecline} disabled={busy} label={mine ? 'Cancelar solicitação' : 'Recusar'} style={st.decline}>{busy ? <ActivityIndicator color={C.ink} /> : <Text style={st.btnText}>{mine ? 'Cancelar solicitação' : 'Recusar'}</Text>}</PressScale>
+      </View>
+    );
+  }
   return (
     <View style={st.card}>
       <PressScale onPress={() => onOpen(other)} label={'Ver perfil de ' + (profile?.displayName ?? '')} style={st.person}>
