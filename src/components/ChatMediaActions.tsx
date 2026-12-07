@@ -1,0 +1,21 @@
+import {useEffect,useState} from 'react';
+import {View,Text,AppState} from 'react-native';
+import {useAudioRecorder,useAudioRecorderState,RecordingPresets,requestRecordingPermissionsAsync,setAudioModeAsync} from 'expo-audio';
+import {GhostButton,PrimaryButton,Notice} from './ui';
+import {pickMedia,readRecording,type PickedMedia} from '@/lib/mediaPicker';
+import {friendlyError} from '@/lib/errors';
+import {T,C} from '@/theme';
+export function ChatMediaActions({disabled,onSend}:{disabled:boolean;onSend:(file:PickedMedia)=>Promise<void>}){
+ const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const recorder=useAudioRecorder(RecordingPresets.HIGH_QUALITY),state=useAudioRecorderState(recorder);
+ useEffect(()=>{const sub=AppState.addEventListener('change',s=>{if(s!=='active'&&recorder.isRecording)void recorder.stop().catch(()=>{});});return()=>{sub.remove();if(recorder.isRecording)void recorder.stop().catch(()=>{});};},[recorder]);
+ useEffect(()=>{if(state.isRecording&&state.durationMillis>=15000)void stop(false);},[state.durationMillis,state.isRecording]);
+ async function choose(k:'camera'|'gallery'|'file'){if(disabled||busy)return;setBusy(true);setError('');try{const f=await pickMedia(k);if(f)await onSend(f);}catch(e){setError(friendlyError(e));}finally{setBusy(false);}}
+ async function start(){if(disabled||busy||recorder.isRecording)return;setBusy(true);setError('');try{const p=await requestRecordingPermissionsAsync();if(!p.granted)throw Error('Permissão de microfone não concedida.');await setAudioModeAsync({allowsRecording:true,playsInSilentMode:true});await recorder.prepareToRecordAsync();recorder.record();}catch(e){setError(friendlyError(e));}finally{setBusy(false);}}
+ async function stop(send:boolean){if(!recorder.isRecording)return;setBusy(true);try{await recorder.stop();await setAudioModeAsync({allowsRecording:false});if(send&&recorder.uri)await onSend(await readRecording(recorder.uri));else if(!send)setError('Gravação cancelada. Limite de 15 segundos.');}catch(e){setError(friendlyError(e));}finally{setBusy(false);}}
+ return <View style={{gap:6,paddingHorizontal:10}}>
+ <GhostButton title={open?'Fechar anexos':'＋ Anexos'} onPress={()=>{if(!state.isRecording)setOpen(v=>!v);}}/>
+ {open?<><Notice>Arquivos cifrados de até 2 MB. Gravações de até 15 segundos.</Notice><View style={{flexDirection:'row',flexWrap:'wrap',gap:5}}>{(['camera','gallery','file'] as const).map(k=><GhostButton key={k} title={k==='camera'?'Câmera':k==='gallery'?'Galeria':'Arquivo'} onPress={()=>void choose(k)}/>)}</View>{state.isRecording?<><Text style={T.small}>Gravando · {Math.floor(state.durationMillis/1000)}s</Text><PrimaryButton title="Enviar áudio" loading={busy} onPress={()=>void stop(true)}/><GhostButton title="Cancelar gravação" onPress={()=>void stop(false)}/></>:<GhostButton title="Gravar áudio" onPress={()=>void start()}/>}</>:null}
+ {error?<Text style={[T.small,{color:C.danger}]}>{error}</Text>:null}
+ </View>;
+}

@@ -3,13 +3,13 @@ import {Text,View} from 'react-native';
 import {useAuth} from '@/context/AuthProvider';
 import {Chip,Field,GhostButton,Notice,PrimaryButton} from '@/components/ui';
 import {Empty,Feedback,RelationPerson,Reveal,SocialScreen,useRelations} from '@/components/SocialUI';
-import {ALBUM_DAYS,archiveAlbum,createAlbum,grantAlbum,readSharedAlbum,renameAlbum,revokeAlbum,watchAlbums,watchShares,type Album,type AlbumShare} from '@/lib/albums';
+import {ALBUM_DAYS,archiveAlbum,createAlbum,grantAlbum,watchSharedAlbum,renameAlbum,revokeAlbum,watchAlbums,watchShares,type Album,type AlbumShare} from '@/lib/albums';
 import {friendlyError} from '@/lib/errors';
 import {C,T} from '@/theme';
 
 function SharedAlbum({share}:{share:AlbumShare}){
  const [album,setAlbum]=useState<Album|null>(null);
- useEffect(()=>{let active=true;setAlbum(null);if(share.expiresAt.toMillis()<=Date.now())return;void readSharedAlbum(share.albumId).then(a=>{if(active)setAlbum(a);}).catch(()=>{});return()=>{active=false;};},[share.albumId,share.expiresAt]);
+ useEffect(()=>{setAlbum(null);const left=share.expiresAt.toMillis()-Date.now();if(left<=0)return;const stop=watchSharedAlbum(share.albumId,setAlbum,()=>setAlbum(null));const timer=setTimeout(()=>{setAlbum(null);stop();},Math.min(left,2147483647));return()=>{clearTimeout(timer);stop();};},[share.albumId,share.expiresAt]);
  return album&&share.expiresAt.toMillis()>Date.now()?<RelationPerson uid={share.owner} detail={album.title}><Text style={T.small}>Acesso até {share.expiresAt.toDate().toLocaleString('pt-BR')}</Text></RelationPerson>:null;
 }
 export default function Albuns(){

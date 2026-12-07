@@ -203,6 +203,10 @@ service cloud.firestore {
     }
 
     // Catálogo privado de álbuns. Ainda não autoriza nenhum upload de mídia.
+    function acceptedPair(a,b) {
+      return (exists(/databases/$(database)/documents/requests/$(a + ':' + b)) && get(/databases/$(database)/documents/requests/$(a + ':' + b)).data.status == 'accepted')
+        || (exists(/databases/$(database)/documents/requests/$(b + ':' + a)) && get(/databases/$(database)/documents/requests/$(b + ':' + a)).data.status == 'accepted');
+    }
     function hasAlbumGrant(albumId,owner) {
       let grant = get(/databases/$(database)/documents/albumShares/$(owner + ':' + albumId + ':' + request.auth.uid)).data;
       return grant.owner == owner && grant.albumId == albumId
@@ -234,7 +238,7 @@ service cloud.firestore {
           && d.owner == request.auth.uid && d.albumId is string && d.viewer is string
           && d.viewer != d.owner && shareId == d.owner + ':' + d.albumId + ':' + d.viewer
           && album.owner == d.owner && album.archived == false
-          && targetVisible(d.viewer) && notBlocked(d.owner,d.viewer)
+          && targetVisible(d.viewer) && notBlocked(d.owner,d.viewer) && acceptedPair(d.owner,d.viewer)
           && d.createdAt == request.time && d.expiresAt is timestamp
           && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(30,'d');
       }
