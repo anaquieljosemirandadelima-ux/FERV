@@ -26,3 +26,8 @@ A resolução validada no run 47845547739 obteve zero avisos npm audit --omit=de
 - Backend com `package-lock.json` versionado e `npm ci` nos workflows; auditoria runtime e completa: 0 avisos.
 - Novo teste `tests/chat-v3/http.smoke.cjs`; workflows também rodam em pull request.
 Pendências externas inalteradas: credencial Admin de execução, relay HTTPS, Vercel, assinatura, testes físicos, revisão criptográfica independente e aprovação da política.
+
+## Pendências conhecidas (revisão automática do PR #2, P2)
+- Envelopes de contato bloqueado continuam contando na cota de 200 envelopes do aparelho; `ackEnvelope` exige contato autorizado. Corrigir com descarte autenticado ou limpeza no bloqueio, com teste no emulador.
+- Uploads de álbum de aparelho revogado ficam na cota de 12 MiB da conta; remoção exige o aparelho original. Corrigir com limpeza na revogação.
+- Corrigidos no PR #2: envelopes de aparelho revogado agora são descartados no recebimento; tela de recuperação avisa que o código cobre só as conversas antigas.
