@@ -1,0 +1,14 @@
+import {useEffect,useState} from 'react';
+import {AppState,StyleSheet,View,Text} from 'react-native';
+import {usePreventScreenCapture} from 'expo-screen-capture';
+import {C,T} from '@/theme';
+export function PrivacyShield({enabled}:{enabled:boolean}){
+ return enabled?<Protected/>:null;
+}
+function Protected(){
+ usePreventScreenCapture('ferv-sensitive');
+ const [hidden,setHidden]=useState(AppState.currentState!=='active');
+ useEffect(()=>{const sub=AppState.addEventListener('change',s=>setHidden(s!=='active'));return()=>sub.remove();},[]);
+ return hidden?<View pointerEvents="auto" style={st.shield}><Text style={T.title}>FERV</Text><Text style={T.small}>Conteúdo protegido</Text></View>:null;
+}
+const st=StyleSheet.create({shield:{...StyleSheet.absoluteFillObject,backgroundColor:C.bg,justifyContent:'center',alignItems:'center',zIndex:999,elevation:999,gap:8}});

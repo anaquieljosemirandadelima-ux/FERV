@@ -2,14 +2,15 @@ import { useRef, type ReactNode } from 'react';
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { C, F, R, S, T } from '@/theme';
+import {useReducedMotion} from '@/lib/useReducedMotion';
 import { Icon, type IconName } from './Icon';
 
 /** Botão que encolhe de leve ao tocar (mesmo efeito do protótipo). */
 export function PressScale({ onPress, children, style, disabled, label, role = 'button' }: {
   onPress?: () => void; children: ReactNode; style?: ViewStyle | ViewStyle[]; disabled?: boolean; label?: string; role?: 'button' | 'tab' | 'link';
 }) {
-  const v = useRef(new Animated.Value(1)).current;
-  const to = (n: number) => Animated.spring(v, { toValue: n, useNativeDriver: false, speed: 40, bounciness: 6 }).start();
+  const v = useRef(new Animated.Value(1)).current,reduced=useReducedMotion();
+  const to = (n: number) => {if(reduced){v.stopAnimation();v.setValue(1);return;}Animated.spring(v, { toValue: n, useNativeDriver: false, speed: 40, bounciness: 6 }).start();};
   return (
     <Pressable onPress={onPress} disabled={disabled} onPressIn={() => to(0.94)} onPressOut={() => to(1)}
       accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}>
@@ -27,9 +28,9 @@ export function PrimaryButton({ title, onPress, disabled, loading }: { title: st
   );
 }
 
-export function GhostButton({ title, onPress, danger }: { title: string; onPress: () => void; danger?: boolean }) {
+export function GhostButton({ title, onPress, danger, disabled }: { title: string; onPress: () => void; danger?: boolean; disabled?: boolean }) {
   return (
-    <PressScale onPress={onPress} label={title} style={s.ghost}>
+    <PressScale onPress={onPress} disabled={disabled} label={title} style={s.ghost}>
       <Text style={[s.ghostText, danger ? { color: C.danger } : null]}>{title}</Text>
     </PressScale>
   );
@@ -104,11 +105,11 @@ export function NotYet({ icon, title, stage, what }: { icon: IconName; title: st
 }
 
 export const s = StyleSheet.create({
-  primary: { height: 54, borderRadius: R.pill, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.xl },
+  primary: { minHeight: 54, paddingVertical: 12, borderRadius: R.pill, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.xl },
   primaryOff: { backgroundColor: C.field },
-  primaryText: { fontFamily: F.heavy, fontSize: 16, color: C.ink },
-  ghost: { height: 48, borderRadius: R.pill, backgroundColor: C.field, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.xl },
-  ghostText: { fontFamily: F.bold, fontSize: 16, color: C.ink },
+  primaryText: { fontFamily: F.heavy, fontSize: 16, color: C.ink, textAlign:'center' },
+  ghost: { minHeight: 48, paddingVertical: 10, borderRadius: R.pill, backgroundColor: C.field, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.xl },
+  ghostText: { fontFamily: F.bold, fontSize: 16, color: C.ink, textAlign:'center' },
   input: { height: 50, borderRadius: R.field, backgroundColor: C.field, paddingHorizontal: S.lg, fontFamily: F.regular, fontSize: 16, color: C.ink },
   chip: { height: 40, paddingHorizontal: S.lg, borderRadius: 20, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, justifyContent: 'center' },
   chipOn: { backgroundColor: C.yellow, borderColor: C.yellow },

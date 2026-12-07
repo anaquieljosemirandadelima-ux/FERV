@@ -8,6 +8,7 @@ import { GhostButton, PressScale, Screen, TabHeader } from '@/components/ui';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
 import {pushSupported,pushEnabled,enablePush,disablePush} from '@/lib/pushNative';
 import {presenceEnabled,setPresencePreference,updatePresence} from '@/lib/notificationState';
+import {isModerator} from '@/lib/moderation';
 import { signOut } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
 import { setVisibility,setPrivateItem } from '@/lib/social';
@@ -19,8 +20,9 @@ export default function Perfil() {
   const router = useRouter();
   const [err, setErr] = useState<string | null>(null);
   const [busy,setBusy]=useState(false),[showBlocks,setShowBlocks]=useState(false);
-  const [push,setPush]=useState(false),[presence,setPresence]=useState(false);
+  const [push,setPush]=useState(false),[presence,setPresence]=useState(false),[moderator,setModerator]=useState(false);
   useEffect(()=>{if(!user)return;void pushEnabled(user.uid).then(setPush);void presenceEnabled(user.uid).then(setPresence);},[user?.uid]);
+  useEffect(()=>{let live=true;setModerator(false);if(user)void isModerator(user.uid).then(v=>{if(live)setModerator(v);}).catch(()=>{});return()=>{live=false;};},[user?.uid]);
   const blocks=usePrivateList('blocks',user?.uid??'');
   if (!profile||!user) return null;
   async function visibility(){if(!profile||!user||busy)return;setBusy(true);setErr(null);try{const visible=!profile.visible;await setVisibility(user.uid,visible);setProfile({...profile,visible});}catch(e){setErr(friendlyError(e));}finally{setBusy(false);}}
@@ -56,6 +58,8 @@ export default function Perfil() {
         {pushSupported()?<GhostButton title={push?'Desativar notificações push':'Ativar notificações push'} onPress={()=>{void (push?disablePush(user.uid):enablePush(user.uid)).then(()=>setPush(!push)).catch(e=>setErr(friendlyError(e)));}}/>:null}
         <GhostButton title={presence?'Ocultar presença':'Mostrar presença aos contatos'} onPress={()=>{void setPresencePreference(user.uid,!presence).then(()=>setPresence(!presence)).catch(e=>setErr(friendlyError(e)));}}/>
         <Text style={T.label}>Privacidade</Text>
+        <GhostButton title="Central de privacidade" onPress={()=>router.push('/privacidade')}/>
+        {moderator?<GhostButton title="Moderação" onPress={()=>router.push('/moderacao')}/>:null}
         <GhostButton title="Segurança das conversas" onPress={()=>router.push('/seguranca-conversas')}/>
         <GhostButton title={profile.visible?'Ocultar meu perfil':'Tornar perfil visível'} onPress={()=>void visibility()}/>
         <Text style={T.small}>{profile.visible?'Seu perfil pode ser encontrado. A descoberta por GPS é opcional.':'Perfil oculto; a descoberta foi desativada.'}</Text>

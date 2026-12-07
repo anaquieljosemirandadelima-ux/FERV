@@ -1,6 +1,11 @@
 import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
+import {doc,onSnapshot} from 'firebase/firestore';
+import {db} from '@/lib/firebase';
+import {useReducedMotion} from '@/lib/useReducedMotion';
+import {PrivacyShield} from '@/components/PrivacyShield';
+import {type Restriction} from '@/lib/moderation';
 import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { ensureIdentity } from '@/lib/chatKeys';
 import { signOut } from '@/lib/googleSignIn';
@@ -22,7 +27,10 @@ function Gate() {
   useEffect(()=>{if(!chatV3Enabled&&status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[status,user?.uid]);
   const [exitError,setExitError]=useState<string|null>(null);
   const [exiting,setExiting]=useState(false);
-  const path = usePathname();
+  const path = usePathname(),reduced=useReducedMotion();
+  const [restriction,setRestriction]=useState<Restriction|null>(null),[restrictionChecked,setRestrictionChecked]=useState(false),[restrictionError,setRestrictionError]=useState(false),[restrictionRetry,setRestrictionRetry]=useState(0);
+  useEffect(()=>{setRestriction(null);setRestrictionChecked(false);setRestrictionError(false);if(status!=='ready'||!user?.uid)return;return onSnapshot(doc(db(),'accountRestrictions',user.uid),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache){setRestriction(s.exists()?s.data() as Restriction:null);setRestrictionChecked(true);setRestrictionError(false);}},()=>{setRestrictionChecked(false);setRestrictionError(true);});},[status,user?.uid,restrictionRetry]);
+  const sensitive=path.startsWith('/chat/')||path.startsWith('/album/')||path==='/seguranca-conversas'||path==='/privacidade'||path==='/moderacao';
   const devPreview = __DEV__ && path.startsWith('/dev');
 
   if (status === 'unconfigured' && !devPreview) {
@@ -49,8 +57,9 @@ function Gate() {
     );
   }
 
+  if(status==='ready'&&!devPreview&&(!restrictionChecked||restriction)){return <Center><LogoTile size={80}/><Text style={T.title}>{restriction?restriction.kind==='deletion_requested'?'Exclusão solicitada':'Conta restrita':restrictionError?'Não foi possível verificar sua conta':'Verificando conta'}</Text><Notice>{restriction?restriction.kind==='deletion_requested'?'Sua solicitação está registrada. O perfil está oculto e o acesso está restrito até o processamento.':'Seu acesso está suspenso. A decisão pode ser revista por um moderador autorizado.':'É necessária uma verificação segura da conta antes de continuar.'}</Notice>{restrictionError?<GhostButton title="Tentar novamente" onPress={()=>setRestrictionRetry(v=>v+1)}/>:null}<GhostButton title="Sair" onPress={()=>void signOut().catch(e=>setExitError(friendlyError(e)))}/>{exitError?<Text style={T.small}>{exitError}</Text>:null}</Center>;}
   return (
-    <NotificationProvider><CallInviteProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+    <NotificationProvider><CallInviteProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: reduced?'none':'slide_from_right' }}>
       <Stack.Screen name="index" />
       <Stack.Screen name="+not-found" />
       <Stack.Protected guard={status === 'signedOut'}>
@@ -65,12 +74,14 @@ function Gate() {
         <Stack.Screen name="chat/[id]" />
         <Stack.Screen name="album/[id]" />
         <Stack.Screen name="seguranca-conversas" />
+        <Stack.Screen name="moderacao" />
+        <Stack.Screen name="privacidade" />
       </Stack.Protected>
       <Stack.Protected guard={__DEV__}>
         <Stack.Screen name="dev/anexos" />
         <Stack.Screen name="dev/abas" />
       </Stack.Protected>
-    </Stack></CallInviteProvider></NotificationProvider>
+    </Stack><PrivacyShield enabled={status==='ready'&&sensitive}/></CallInviteProvider></NotificationProvider>
   );
 }
 
