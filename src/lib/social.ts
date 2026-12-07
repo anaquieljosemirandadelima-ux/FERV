@@ -1,7 +1,8 @@
-import { collection, deleteDoc, doc, endAt, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, updateDoc, where, writeBatch, type Timestamp } from 'firebase/firestore';
+import { collection, deleteDoc, doc, endAt, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, startAfter, updateDoc, where, writeBatch, type Timestamp, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
 import { geohashForLocation } from 'geofire-common';
 import { db } from './firebase';
 import { cellCenter, distanceKm, queryBounds, type LatLng } from './geo';
+import {freshDiscovery,MAX_RESULTS} from './discovery';
 import type { PublicProfile } from './profile';
 
 export const RADII = [10,25,50] as const;
@@ -32,19 +33,35 @@ export async function findNearby(uid:string,hash:string,radius:number):Promise<N
   const center=cellCenter(hash);
   const bounds=queryBounds(center,radius+5);
   const ranges=[...new Map(bounds.map(([a,b])=>[a.slice(0,5)+':'+b.slice(0,5),[a.slice(0,5),b.slice(0,5)+'~']])).values()];
-  const snapshots=await Promise.all(ranges.map(([a,b])=>getDocs(query(collection(db(),'discoveries'),orderBy('geohash'),startAt(a),endAt(b),limit(100)))));
+  // Paginação limitada: até três páginas por intervalo, sem depender de índices compostos.
+  const snapshots=await Promise.all(ranges.map(async([a,b])=>{
+    const docs:QueryDocumentSnapshot<DocumentData>[]=[];
+    let cursor:QueryDocumentSnapshot<DocumentData>|undefined;
+    for(let page=0;page<3;page++){
+      const base=collection(db(),'discoveries');
+      const q=cursor?query(base,orderBy('geohash'),startAfter(cursor),endAt(b),limit(100)):query(base,orderBy('geohash'),startAt(a),endAt(b),limit(100));
+      const snap=await getDocs(q);docs.push(...snap.docs);
+      if(snap.size<100)break;cursor=snap.docs[snap.docs.length-1];
+    }
+    return docs;
+  }));
   const candidates=new Map<string,number>();
-  for(const s of snapshots)for(const item of s.docs){
+  for(const s of snapshots)for(const item of s){
     const d=item.data();if(item.id===uid||typeof d.geohash!=='string'||!HASH.test(d.geohash))continue;
     const time=d.updatedAt?.toMillis?.();
-    if(typeof time!=='number'||Date.now()-time>7*86400000)continue;
+    if(!freshDiscovery(time))continue;
     const km=distanceKm(center,cellCenter(d.geohash));if(km<=radius)candidates.set(item.id,km);
   }
-  const rows=await Promise.all([...candidates].sort((a,b)=>a[1]-b[1]).slice(0,50).map(async([id,km])=>{
+  const rows:Nearby[]=[];
+  const sorted=[...candidates].sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0])).slice(0,300);
+  for(let i=0;i<sorted.length&&rows.length<MAX_RESULTS;i+=20){
+  const batch=await Promise.all(sorted.slice(i,i+20).map(async([id,km])=>{
     try{const profile=await readProfile(id);return profile?.visible?{uid:id,profile,km}:null;}
     catch(e){if((e as {code?:string}).code==='permission-denied')return null;throw e;}
   }));
-  return rows.filter((row):row is Nearby=>row!==null);
+  rows.push(...batch.filter((row):row is Nearby=>row!==null));
+  }
+  return rows.slice(0,MAX_RESULTS);
 }
 export function watchRelations(kind:Kind,uid:string,field:'from'|'to',onData:(rows:Relation[])=>void,onError:(e:Error)=>void){
   return onSnapshot(query(collection(db(),kind),where(field,'==',uid),limit(100)),s=>onData(s.docs.map(d=>({...d.data(),id:d.id} as Relation))),onError);
