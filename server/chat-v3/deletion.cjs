@@ -113,11 +113,14 @@ function deletionWorker({db,auth,now=Date.now,enabled=false}){
   try{return await progress(uid,job,await step(uid,job));}
   catch{await progress(uid,job,{nextAttemptAt:now()+RETRY,attempts:(job.attempts??0)+1});return false;}
  }
+ // Returns how many requests advanced a checkpoint, so callers can repeat within a budget.
  async function drain(){
-  if(!enabled)return;
+  if(!enabled)return 0;
   // Single-field index, completed requests excluded by null nextAttemptAt.
   const s=await db.collection('privacyRequests').where('nextAttemptAt','<=',now()).limit(5).get();
-  for(const d of s.docs)if(d.data().state!=='completed')await run(d.id).catch(()=>{});
+  let advanced=0;
+  for(const d of s.docs)if(d.data().state!=='completed'&&await run(d.id).catch(()=>false))advanced++;
+  return advanced;
  }
  return {run,drain};
 }

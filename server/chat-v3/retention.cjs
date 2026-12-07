@@ -53,6 +53,9 @@ async function expireTransient(db,ref,time){
 async function drainRetention(db,time=Date.now()){
  const q=[['media',db.collectionGroup('items').where('cleanupAt','<=',time),expireMedia],['p2p',db.collectionGroup('sessions').where('expiresAt','<=',time),expireSignal],['tokens',db.collection('chatV3PushTokens').where('expiresAt','<=',time),expireToken],['pushJobs',db.collection('chatV3PushJobs').where('createdAt','<=',time-PUSH_JOB_AGE),expirePushJob]];
  for(const [name,rule] of Object.entries(transientWindows))q.push([name,db.collection(name).where(rule.field,'<=',new Date(time-rule.age)),expireTransient]);
- for(const [,query,fn] of q){const s=await query.limit(PAGE).get();for(const d of s.docs)await fn(db,d.ref,time);}
+ // Returns how many expired records were removed, so callers can repeat within a budget.
+ let removed=0;
+ for(const [,query,fn] of q){const s=await query.limit(PAGE).get();for(const d of s.docs)if(await fn(db,d.ref,time))removed++;}
+ return removed;
 }
 module.exports={expireMedia,expireSignal,expireToken,expirePushJob,expireTransient,drainRetention,PUSH_JOB_AGE};

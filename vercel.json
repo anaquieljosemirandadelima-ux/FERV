@@ -1,12 +1,62 @@
 {
   "framework": null,
-  "installCommand": "npm ci",
+  "installCommand": "npm ci && npm ci --prefix server/chat-v3 --ignore-scripts --no-audit --no-fund",
   "buildCommand": "npm run export:web",
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/issue",
+      "destination": "/api/chat-v3?route=issue"
+    },
+    {
+      "source": "/execute",
+      "destination": "/api/chat-v3?route=execute"
+    },
+    {
+      "source": "/push/register",
+      "destination": "/api/chat-v3?route=push-register"
+    },
+    {
+      "source": "/push/social",
+      "destination": "/api/chat-v3?route=push-social"
+    },
+    {
+      "source": "/moderation/list",
+      "destination": "/api/chat-v3?route=moderation-list"
+    },
+    {
+      "source": "/moderation/review",
+      "destination": "/api/chat-v3?route=moderation-review"
+    },
+    {
+      "source": "/moderation/privacy",
+      "destination": "/api/chat-v3?route=moderation-privacy"
+    },
+    {
+      "source": "/privacy/delete-request",
+      "destination": "/api/chat-v3?route=privacy-delete-request"
+    },
+    {
+      "source": "/discovery/nearby",
+      "destination": "/api/chat-v3?route=discovery-nearby"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
+    }
+  ],
+  "functions": {
+    "api/chat-v3.js": {
+      "maxDuration": 30
+    },
+    "api/chat-v3-cron.js": {
+      "maxDuration": 60
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/chat-v3-cron",
+      "schedule": "0 6 * * *"
     }
   ]
 }
