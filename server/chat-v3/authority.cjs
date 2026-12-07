@@ -3,6 +3,7 @@
 // NÃO é um servidor HTTP, nem uma implementação de Double Ratchet.
 // Dependências injetadas: Firebase Admin Auth e Firestore (ou adaptador de teste).
 const {randomBytes,createHash,createPublicKey,verify}=require('node:crypto');
+const relay=require('./relay.cjs');
 const VERSION='ferv-chat-device-v3';
 const MAX_DEVICES=8, MAX_PREKEYS=20, CHALLENGE_MS=120000, RECENT_AUTH_MS=300000;
 const ID=/^[a-zA-Z0-9_-]{1,128}$/, DEVICE=/^[0-9a-f]{32}$/, KEY=/^[0-9a-f]{64}$/;
@@ -47,7 +48,7 @@ function validate(operation,payload){
   case 'claim':
    exact(payload,['targetUid','targetDevice','requestId']);validUid(payload.targetUid);validDevice(payload.targetDevice);
    check(typeof payload.requestId==='string'&&/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(payload.requestId),'Invalid contact');break;
-  default:fail('Unsupported operation');
+  default:check(relay.validate(operation,payload),'Unsupported operation');
  }
 }
 function authority({auth,store,now=Date.now}){
@@ -134,6 +135,7 @@ function authority({auth,store,now=Date.now}){
     tx.set(device(target,targetDevice),{...remote,next:remote.next+1});
     result={deviceId:targetDevice,version:remote.version,signedPublicPrekey:remote.signedPublicPrekey,oneTimePublicPrekey};
    }
+   else result=await relay.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
    tx.set(challengePath(challengeId),{...ch,usedAt:time});
    return result;
   });
