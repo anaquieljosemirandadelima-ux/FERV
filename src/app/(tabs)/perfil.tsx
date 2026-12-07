@@ -1,7 +1,7 @@
-import { useEffect,useState } from 'react';
+import { useCallback,useEffect,useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthProvider';
 import { Icon, type IconName } from '@/components/Icon';
 import { GhostButton, PressScale, Screen, Toggle } from '@/components/ui';
@@ -22,7 +22,7 @@ export default function Perfil() {
   const [err, setErr] = useState<string | null>(null);
   const [busy,setBusy]=useState(false),[showBlocks,setShowBlocks]=useState(false);
   const [push,setPush]=useState(false),[presence,setPresence]=useState(false),[moderator,setModerator]=useState(false);
-  useEffect(()=>{if(!user)return;void pushEnabled(user.uid).then(setPush);void presenceEnabled(user.uid).then(setPresence);},[user?.uid]);
+  useFocusEffect(useCallback(()=>{if(!user)return;void pushEnabled(user.uid).then(setPush);void presenceEnabled(user.uid).then(setPresence);},[user?.uid]));
   useEffect(()=>{let live=true;setModerator(false);if(user)void isModerator(user.uid).then(v=>{if(live)setModerator(v);}).catch(()=>{});return()=>{live=false;};},[user?.uid]);
   const blocks=usePrivateList('blocks',user?.uid??'');
   if (!profile||!user) return null;
