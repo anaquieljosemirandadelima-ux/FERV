@@ -65,6 +65,9 @@ jobs:
           s=AuthorizedSession(c);note=lambda m:print('::notice title=FERV publish::'+m)
           base='https://firebaserules.googleapis.com/v1/projects/fervo-c7b72'
           cand=pathlib.Path('firestore.rules').read_text()
+          note('account '+c.service_account_email.split('@')[0])
+          pr=s.post('https://cloudresourcemanager.googleapis.com/v1/projects/fervo-c7b72:testIamPermissions',json={'permissions':['datastore.indexes.list','datastore.indexes.create','datastore.indexes.update']},timeout=30)
+          note('IAM probe HTTP '+str(pr.status_code)+' granted: '+(' '.join(pr.json().get('permissions',[])) or 'none'))
           active=s.get(base+'/releases/cloud.firestore',timeout=30).json()
           files=s.get('https://firebaserules.googleapis.com/v1/'+active['rulesetName'],timeout=30).json()['source']['files']
           if any(f['content']==cand for f in files):note('rules already active, not republished')
