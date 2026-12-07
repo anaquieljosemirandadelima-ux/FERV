@@ -112,7 +112,9 @@ test('favoritos são exclusivos do titular; denúncias não são públicas',asyn
  await assertSucceeds(getDocs(query(collection(a,'users','ana','favorites'),limit(100))));
  const report=doc(a,'reports','ana:bia');
  await assertSucceeds(setDoc(report,{from:'ana',to:'bia',reason:'spam',createdAt:serverTimestamp()}));
- await assertFails(getDoc(report));
+ await assertSucceeds(getDoc(report));
+ await assertFails(getDoc(doc(b,'reports','ana:bia')));
+ await assertFails(getDocs(query(collection(a,'reports'),limit(100))));
  await assertFails(setDoc(report,{from:'ana',to:'bia',reason:'other',createdAt:serverTimestamp()}));
 });
 test('ocultar perfil exige remover a descoberta no mesmo lote',async()=>{
@@ -197,4 +199,35 @@ test('aniversário de 18 anos aceito; véspera recusada',async()=>{
  await assertSucceeds(signup('ana',years(18),18));
  const tomorrow=new Date(years(18).toMillis()+86400000);
  await assertFails(signup('bia',Timestamp.fromDate(tomorrow),18));
+});
+
+test('transações podem consultar existência somente de relações próprias',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));await signup('caio',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore(),c=env.authenticatedContext('caio').firestore();
+ await assertSucceeds(getDoc(doc(a,'likes','ana:bia')));
+ await assertSucceeds(getDoc(doc(b,'requests','ana:bia')));
+ await assertFails(getDoc(doc(c,'requests','ana:bia')));
+ await assertFails(getDoc(doc(c,'likes','ana:bia')));
+ await assertSucceeds(getDoc(doc(a,'reports','ana:bia')));
+ await assertFails(getDoc(doc(b,'reports','ana:bia')));
+});
+test('impede solicitações cruzadas e duplicadas até em lote',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const req=(from,to)=>({from,to,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
+ await assertSucceeds(setDoc(doc(a,'requests','ana:bia'),req('ana','bia')));
+ await assertFails(setDoc(doc(b,'requests','bia:ana'),req('bia','ana')));
+ await assertFails(setDoc(doc(a,'requests','ana:bia'),req('ana','bia')));
+ await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'declined',updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(doc(b,'requests','bia:ana'),req('bia','ana')));
+ await assertFails(deleteDoc(doc(a,'requests','ana:bia')));
+});
+test('bloqueio impede novos favoritos, solicitações, álbuns e mensagens; denúncia continua possível',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ await assertSucceeds(setDoc(doc(a,'users','ana','blocks','bia'),{createdAt:serverTimestamp()}));
+ await assertFails(setDoc(doc(b,'users','bia','favorites','ana'),{createdAt:serverTimestamp()}));
+ await assertFails(setDoc(doc(b,'requests','bia:ana'),{from:'bia',to:'ana',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(doc(b,'reports','bia:ana'),{from:'bia',to:'ana',reason:'harassment',createdAt:serverTimestamp()}));
+ await assertFails(getDoc(doc(a,'reports','bia:ana')));
 });

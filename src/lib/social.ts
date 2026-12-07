@@ -1,19 +1,20 @@
-import { collection, deleteDoc, doc, endAt, getDoc, getDocFromServer, getDocsFromServer, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, startAfter, updateDoc, where, writeBatch, type Timestamp, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
+import { collection, deleteDoc, doc, endAt, getDoc, getDocFromServer, getDocsFromServer, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, startAfter, updateDoc, where, writeBatch, runTransaction, type Timestamp, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
 import { geohashForLocation } from 'geofire-common';
 import { db } from './firebase';
 import { cellCenter, distanceKm, queryBounds, type LatLng } from './geo';
 import {freshDiscovery,MAX_RESULTS} from './discovery';
+import {latestFirst} from './interactions';
 import type { PublicProfile } from './profile';
 
 export const RADII = [10,25,50] as const;
 const HASH = /^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$/;
 export type Nearby = { uid:string; profile:PublicProfile; km:number };
-export type Relation = { id:string; from:string; to:string; createdAt?:Timestamp; status?:'pending'|'accepted'|'declined' };
+export type Relation = { id:string; from:string; to:string; createdAt?:Timestamp; updatedAt?:Timestamp; status?:'pending'|'accepted'|'declined' };
 export type Kind = 'likes'|'requests';
 export const discoveryCell = (pos:LatLng) => geohashForLocation(pos,5);
 export const coarseDistance = (km:number) => km < 5 ? 'Até 5 km' : 'Cerca de '+Math.ceil(km/5)*5+' km';
 export function relationId(from:string,to:string) {
-  if(!from || !to || from===to || from.includes(':') || to.includes(':')) throw new Error('Contato inválido.');
+  if(!from || !to || from===to || /[\\/:]/.test(from) || /[\\/:]/.test(to)) throw new Error('Contato inválido.');
   return from+':'+to;
 }
 export async function readProfile(uid:string) {
@@ -64,13 +65,13 @@ export async function findNearby(uid:string,hash:string,radius:number):Promise<N
   return rows.slice(0,MAX_RESULTS);
 }
 export function watchRelations(kind:Kind,uid:string,field:'from'|'to',onData:(rows:Relation[])=>void,onError:(e:Error)=>void){
-  return onSnapshot(query(collection(db(),kind),where(field,'==',uid),limit(100)),s=>onData(s.docs.map(d=>({...d.data(),id:d.id} as Relation))),onError);
+  return onSnapshot(query(collection(db(),kind),where(field,'==',uid),limit(100)),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(latestFirst(s.docs.map(d=>({...d.data(),id:d.id} as Relation))));},onError);
 }
-export async function sendLike(from:string,to:string){await setDoc(doc(db(),'likes',relationId(from,to)),{from,to,createdAt:serverTimestamp()});}
+export async function sendLike(from:string,to:string){const store=db(),ref=doc(store,'likes',relationId(from,to));await runTransaction(store,async tx=>{if(!(await tx.get(ref)).exists())tx.set(ref,{from,to,createdAt:serverTimestamp()});});}
 export async function removeLike(from:string,to:string){await deleteDoc(doc(db(),'likes',relationId(from,to)));}
-export async function sendRequest(from:string,to:string){await setDoc(doc(db(),'requests',relationId(from,to)),{from,to,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});}
-export async function respond(id:string,status:'accepted'|'declined'){await updateDoc(doc(db(),'requests',id),{status,updatedAt:serverTimestamp()});}
-export async function cancelRequest(id:string){await deleteDoc(doc(db(),'requests',id));}
+export async function sendRequest(from:string,to:string){const store=db(),ref=doc(store,'requests',relationId(from,to)),reverse=doc(store,'requests',relationId(to,from));await runTransaction(store,async tx=>{const own=await tx.get(ref),incoming=await tx.get(reverse);if(own.exists()||incoming.exists())return;tx.set(ref,{from,to,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});});}
+export async function respond(id:string,status:'accepted'|'declined'){const store=db(),ref=doc(store,'requests',id);await runTransaction(store,async tx=>{const s=await tx.get(ref);if(!s.exists())throw new Error('A solicitação foi cancelada.');if(s.data().status===status)return;if(s.data().status!=='pending')throw new Error('A solicitação já foi respondida.');tx.update(ref,{status,updatedAt:serverTimestamp()});});}
+export async function cancelRequest(id:string){const store=db(),ref=doc(store,'requests',id);await runTransaction(store,async tx=>{const s=await tx.get(ref);if(!s.exists())return;if(s.data().status!=='pending')throw new Error('A solicitação já foi respondida.');tx.delete(ref);});}
 export function mutual(sent:Relation[],received:Relation[]){const ids=new Set(received.map(r=>r.from));return sent.filter(r=>ids.has(r.to));}
 
 export type PrivateList = 'blocks'|'favorites';
@@ -83,16 +84,18 @@ export const REPORT_REASONS = [
 ] as const;
 export type ReportReason = typeof REPORT_REASONS[number]['id'];
 export function watchPrivateList(kind:PrivateList,uid:string,onData:(ids:string[])=>void,onError:(e:Error)=>void){
- return onSnapshot(query(collection(db(),'users',uid,kind),limit(100)),s=>onData(s.docs.map(d=>d.id)),onError);
+ return onSnapshot(query(collection(db(),'users',uid,kind),limit(100)),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(s.docs.map(d=>d.id));},onError);
 }
 export async function setPrivateItem(kind:PrivateList,uid:string,other:string,enabled:boolean){
  relationId(uid,other);
  const ref=doc(db(),'users',uid,kind,other);
- if(enabled)await setDoc(ref,{createdAt:serverTimestamp()});else await deleteDoc(ref);
+ if(!enabled){await deleteDoc(ref);return;}
+ await runTransaction(db(),async tx=>{if(!(await tx.get(ref)).exists())tx.set(ref,{createdAt:serverTimestamp()});});
 }
 export async function reportProfile(uid:string,other:string,reason:ReportReason){
  if(!REPORT_REASONS.some(r=>r.id===reason))throw new Error('Motivo inválido.');
- await setDoc(doc(db(),'reports',relationId(uid,other)),{from:uid,to:other,reason,createdAt:serverTimestamp()});
+ const store=db(),ref=doc(store,'reports',relationId(uid,other));
+ await runTransaction(store,async tx=>{if(!(await tx.get(ref)).exists())tx.set(ref,{from:uid,to:other,reason,createdAt:serverTimestamp()});});
 }
 export async function setVisibility(uid:string,visible:boolean){
  const batch=writeBatch(db());
@@ -100,3 +103,6 @@ export async function setVisibility(uid:string,visible:boolean){
  if(!visible)batch.delete(doc(db(),'discoveries',uid));
  await batch.commit();
 }
+
+// Perfis relacionados são atualizados ao vivo e nunca renderizados a partir de cache não confirmado.
+export function watchRelationProfile(uid:string,onData:(p:PublicProfile|null)=>void,onError:(e:Error)=>void){return onSnapshot(doc(db(),'profiles',uid),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(s.exists()?s.data() as PublicProfile:null);else onData(null);},onError);}

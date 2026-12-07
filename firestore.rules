@@ -84,8 +84,13 @@ service cloud.firestore {
     function relationParty(d) {
       return hasAccount() && (d.from == request.auth.uid || d.to == request.auth.uid);
     }
+    // Consulta de existência para transações idempotentes, restrita aos dois participantes do ID.
+    function relationKeyParty(id) {
+      let pair = id.split(':');
+      return hasAccount() && pair.size() == 2 && request.auth.uid in pair;
+    }
     match /likes/{id} {
-      allow get: if relationParty(resource.data);
+      allow get: if relationKeyParty(id) && (resource == null || relationParty(resource.data));
       allow list: if relationParty(resource.data) && request.query.limit <= 100;
       allow create: if validRelation(id,request.resource.data)
         && request.resource.data.keys().hasOnly(['from','to','createdAt']);
@@ -97,7 +102,8 @@ service cloud.firestore {
       allow list: if relationParty(resource.data) && request.query.limit <= 100;
       allow create: if validRelation(id,request.resource.data)
         && request.resource.data.keys().hasOnly(['from','to','status','createdAt','updatedAt'])
-        && request.resource.data.status == 'pending' && request.resource.data.updatedAt == request.time;
+        && request.resource.data.status == 'pending' && request.resource.data.updatedAt == request.time
+        && !existsAfter(/databases/$(database)/documents/requests/$(request.resource.data.to + ':' + request.auth.uid));
       allow update: if hasAccount() && resource.data.to == request.auth.uid
         && resource.data.status == 'pending'
         && notBlocked(resource.data.from,resource.data.to)
@@ -138,7 +144,10 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['from','to','reason','createdAt'])
         && request.resource.data.reason in ['harassment','spam','underage','impersonation','other']
         && request.resource.data.createdAt == request.time;
-      allow read, update, delete: if false;
+      // O denunciante pode confirmar o próprio registro; o denunciado não recebe acesso.
+      allow get: if hasAccount() && id.split(':').size() == 2 && id.split(':')[0] == request.auth.uid
+        && (resource == null || resource.data.from == request.auth.uid);
+      allow list, update, delete: if false;
     }
 
     // Base de transporte de envelopes criptografados. O cliente de chat permanece desabilitado

@@ -1,26 +1,31 @@
-import { useState } from 'react';
-import { Text,View } from 'react-native';
-import { useAuth } from '@/context/AuthProvider';
-import { Chip,GhostButton,Notice,PrimaryButton } from '@/components/ui';
-import { Empty,Feedback,RelationPerson,SocialScreen,useRelations } from '@/components/SocialUI';
-import { cancelRequest,respond } from '@/lib/social';
-import { friendlyError } from '@/lib/errors';
-import { T } from '@/theme';
+import {useRef,useState} from 'react';
+import {Text,View} from 'react-native';
+import {useAuth} from '@/context/AuthProvider';
+import {Chip,GhostButton,Notice,PrimaryButton} from '@/components/ui';
+import {Empty,Feedback,RelationPerson,SocialScreen,usePrivateList,useRelations} from '@/components/SocialUI';
+import {cancelRequest,respond} from '@/lib/social';
+import {acceptedContacts,latestFirst,otherParty,requestTime,visibleRelations} from '@/lib/interactions';
+import {PersonActions} from '@/components/PersonActions';
+import {friendlyError} from '@/lib/errors';
+import {T} from '@/theme';
 export default function Conversas(){
  const uid=useAuth().user?.uid??'';
- const [tab,setTab]=useState<'accepted'|'incoming'|'outgoing'>('incoming'),[error,setError]=useState<string|null>(null),[busy,setBusy]=useState(false);
- const rel=useRelations('requests',uid);
- const rows=tab==='accepted'?[...rel.sent,...rel.received].filter(r=>r.status==='accepted'):tab==='incoming'?rel.received.filter(r=>r.status!=='accepted'):rel.sent.filter(r=>r.status!=='accepted');
- async function act(fn:()=>Promise<void>){if(busy||!uid)return;setBusy(true);setError(null);try{await fn();}catch(e){setError(friendlyError(e));}finally{setBusy(false);}}
+ const [tab,setTab]=useState<'accepted'|'incoming'|'outgoing'|'declined'>('accepted'),[error,setError]=useState<string|null>(null),[busy,setBusy]=useState(false),[page,setPage]=useState(20),lock=useRef(false);
+ const rel=useRelations('requests',uid),blocks=usePrivateList('blocks',uid),favorites=usePrivateList('favorites',uid);
+ const sent=visibleRelations(uid,rel.sent,blocks.ids),received=visibleRelations(uid,rel.received,blocks.ids);
+ const rows=blocks.loading||blocks.error?[]:tab==='accepted'?acceptedContacts(uid,[...sent,...received]):latestFirst(tab==='incoming'?received.filter(r=>r.status==='pending'):tab==='outgoing'?sent.filter(r=>r.status==='pending'):[...sent,...received].filter(r=>r.status==='declined'),requestTime);
+ async function act(fn:()=>Promise<void>){if(lock.current||!uid)return;lock.current=true;setBusy(true);setError(null);try{await fn();}catch(e){setError(friendlyError(e));}finally{lock.current=false;setBusy(false);}}
  return <SocialScreen title="Conversas" icon="chat">
- <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{(['accepted','incoming','outgoing'] as const).map(t=><Chip key={t} label={t==='accepted'?'Aceitas':t==='incoming'?'Recebidas':'Enviadas'} on={t===tab} onPress={()=>setTab(t)}/>)}</View>
- <Feedback error={error||rel.error} loading={busy||rel.loading} retry={rel.retry}/>
- {tab==='accepted'?<Notice>Solicitações aceitas. O envio de mensagens será habilitado após a validação da criptografia de ponta a ponta.</Notice>:null}
- {!rel.loading&&!rel.error&&!rows.length?<Empty icon="chat" text="Nenhuma solicitação" detail="Encontre pessoas na aba Perto para iniciar um contato."/>:null}
- {rows.map(row=><RelationPerson key={row.id} uid={row.from===uid?row.to:row.from}>
+ <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{(['accepted','incoming','outgoing','declined'] as const).map(t=><Chip key={t} label={t==='accepted'?'Conversas':t==='incoming'?'Recebidas ('+received.filter(x=>x.status==='pending').length+')':t==='outgoing'?'Enviadas':'Recusadas'} on={t===tab} onPress={()=>{setTab(t);setPage(20);}}/>)}</View>
+ <Feedback error={error||rel.error||blocks.error||favorites.error} loading={busy||rel.loading||blocks.loading||favorites.loading} retry={()=>{rel.retry();blocks.retry();favorites.retry();}}/>
+ {tab==='accepted'?<Notice>Contatos aceitos. O chat criptografado será integrado na etapa 05.</Notice>:null}
+ {!rel.loading&&!blocks.loading&&!rel.error&&!blocks.error&&!rows.length?<Empty icon="chat" text={tab==='accepted'?'Nenhuma conversa':'Nenhuma solicitação'} detail="Encontre pessoas na aba Perto para iniciar um contato."/>:null}
+ {rows.slice(0,page).map(row=><RelationPerson key={row.id} uid={otherParty(uid,row)} unavailable={tab==='outgoing'?<GhostButton title="Cancelar solicitação" onPress={()=>void act(()=>cancelRequest(row.id))}/>:undefined}>
  <Text style={T.small}>{row.status==='accepted'?'Aceita':row.status==='declined'?'Recusada':'Aguardando resposta'}</Text>
- {tab==='incoming'&&row.status==='pending'?<><PrimaryButton title="Aceitar" loading={busy} onPress={()=>void act(()=>respond(row.id,'accepted'))}/><GhostButton title="Recusar" onPress={()=>void act(()=>respond(row.id,'declined'))}/></>:null}
- {tab==='outgoing'&&row.status==='pending'?<GhostButton title="Cancelar solicitação" onPress={()=>void act(()=>cancelRequest(row.id))}/>:null}
+ {tab==='incoming'?<><PrimaryButton title="Aceitar" loading={busy} onPress={()=>void act(()=>respond(row.id,'accepted'))}/><GhostButton title="Recusar" onPress={()=>void act(()=>respond(row.id,'declined'))}/></>:null}
+ {tab==='outgoing'?<GhostButton title="Cancelar solicitação" onPress={()=>void act(()=>cancelRequest(row.id))}/>:null}
+ <PersonActions uid={uid} other={otherParty(uid,row)} favorite={favorites.ids.includes(otherParty(uid,row))} onBlocked={()=>blocks.retry()}/>
  </RelationPerson>)}
+ {rows.length>page?<GhostButton title="Mostrar mais" onPress={()=>setPage(v=>v+20)}/>:null}
  </SocialScreen>;
 }
