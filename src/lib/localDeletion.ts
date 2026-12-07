@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {resetV3Store} from './chatV3Store';
 import {vaultDelete} from './chatVault';
+import {erasePeerPins} from './peerPins';
 
 const PREFIX='ferv.localDeletion.confirmed.';
 const validUid=(uid:string)=>/^[A-Za-z0-9_-]{1,128}$/.test(uid);
@@ -14,6 +15,7 @@ async function erase(uid:string){
  await resetV3Store(uid);
  const encoded=Array.from(uid,x=>x.codePointAt(0)!.toString(16)).join('.');
  await vaultDelete('ferv.chat.identity.v2.'+encoded);
+ await erasePeerPins(uid);
  await AsyncStorage.multiRemove([
   'ferv.presence.'+uid,'ferv.push.enabled.'+uid,'ferv.push.token.'+uid,
   'ferv.push.synced.'+uid,'ferv:discovery-off:'+uid

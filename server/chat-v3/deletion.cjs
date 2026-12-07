@@ -60,7 +60,7 @@ function deletionWorker({db,auth,now=Date.now,enabled=false}){
     check(Number.isSafeInteger(d.chunks)&&d.chunks>=1&&d.chunks<=44,'Invalid media chunk count');
     for(let i=0;i<d.chunks;i++)tx.delete(db.doc(path+'/chunks/'+i));
     tx.delete(doc.ref);
-    if(v)tx.set(quota,{...v,used:Math.max(0,(v.used??0)-d.bytes),items:(v.items??[]).filter(x=>x.id!==doc.id)});
+    if(v){const recorded=(v.items??[]).find(x=>x.id===doc.id);check(Number.isSafeInteger(d.bytes)&&d.bytes>0,'Invalid media bytes');tx.set(quota,{...v,used:Math.max(0,(v.used??0)-(recorded?d.bytes:0)),items:(v.items??[]).filter(x=>x.id!==doc.id)});}
    });return;
   }
   if(kind==='requests'){

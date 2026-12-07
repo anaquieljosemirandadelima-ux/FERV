@@ -20,6 +20,7 @@ const initial={
  'chatV3Accounts/bia/devices/b/inbox/a':{senderUid:A},'chatV3Accounts/bia/devices/b/inbox/c':{senderUid:C},
  'chatV3Media/bia':{used:100,items:[{id:'ma',bytes:50},{id:'mc',bytes:50}]},
  'chatV3Media/bia/items/ma':{targetUid:A,chunks:1,bytes:50},'chatV3Media/bia/items/ma/chunks/0':{data:'ciphertext'},
+ 'chatV3Media/bia/items/orphan':{targetUid:A,chunks:1,bytes:50},
  'chatV3Media/bia/items/mc':{targetUid:C,chunks:1,bytes:50},
  'chatV3Media/bia/items/mc/chunks/0':{data:'keep'},
  'chatV3P2P/bia/sessions/sa':{targetUid:A},'chatV3P2P/bia/sessions/sc':{targetUid:C},

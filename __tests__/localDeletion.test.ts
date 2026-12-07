@@ -3,7 +3,7 @@ import {resetV3Store} from '../src/lib/chatV3Store';
 import {vaultDelete} from '../src/lib/chatVault';
 import {assertLocalDeletionNotPending,finishConfirmedLocalDeletion,resumeLocalDeletions} from '../src/lib/localDeletion';
 jest.mock('../src/lib/chatV3Store',()=>({resetV3Store:jest.fn()}));
-jest.mock('../src/lib/chatVault',()=>({vaultDelete:jest.fn()}));
+jest.mock('../src/lib/chatVault',()=>({vaultDelete:jest.fn(),vaultDeletePrefix:jest.fn()}));
 const reset=jest.mocked(resetV3Store),del=jest.mocked(vaultDelete);
 beforeEach(async()=>{await AsyncStorage.clear();jest.clearAllMocks();reset.mockResolvedValue(undefined);del.mockResolvedValue(undefined);});
 test('confirmed deletion only clears the named account',async()=>{

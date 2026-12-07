@@ -1,4 +1,5 @@
 import {vaultAvailable,vaultGet,vaultSet} from './chatVault';
+import {readPeerPin,savePeerPin} from './peerPins';
 import * as Crypto from 'expo-crypto';
 import {doc,getDocFromServer,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {auth,db} from './firebase';
@@ -6,7 +7,6 @@ import {hex,unhex,keyPair,validPublicKey,recoverIdentity,recoveryCode} from './c
 export type Identity={publicKey:string;secret:Uint8Array};
 function safeId(uid:string){return Array.from(uid,x=>x.codePointAt(0)!.toString(16)).join('.');}
 function identityKey(uid:string){return 'ferv.chat.identity.v2.'+safeId(uid);}
-function peerKey(uid:string,peer:string){return 'ferv.chat.peer.v2.'+safeId(uid)+'.'+safeId(peer);}
 function assertUser(uid:string){if(auth().currentUser?.uid!==uid)throw new Error('Sessão alterada. Entre novamente.');}
 export async function readPublicKey(uid:string){
  const s=await getDocFromServer(doc(db(),'chatKeys',uid));if(!s.exists())return null;
@@ -35,14 +35,10 @@ export function ensureIdentity(uid:string){
  const p=initialize(uid).finally(()=>pending.delete(uid));pending.set(uid,p);return p;
 }
 export async function isVerified(uid:string,peer:string,key:string){
- assertUser(uid);validPublicKey(key);const pin=await vaultGet(peerKey(uid,peer));
- if(pin&&pin!==key)throw new Error('A chave do contato mudou. Conversa bloqueada.');
- return pin===key;
+ assertUser(uid);validPublicKey(key);const verified=await readPeerPin(uid,peer,key);assertUser(uid);return verified;
 }
 export async function verifyPeer(uid:string,peer:string,key:string){
- assertUser(uid);validPublicKey(key);const pin=await vaultGet(peerKey(uid,peer));
- if(pin&&pin!==key)throw new Error('A chave do contato mudou. Conversa bloqueada.');
- await vaultSet(peerKey(uid,peer),key);
+ assertUser(uid);validPublicKey(key);await savePeerPin(uid,peer,key);assertUser(uid);
 }
 
 export async function exportRecovery(uid:string){

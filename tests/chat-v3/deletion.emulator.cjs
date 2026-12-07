@@ -30,6 +30,7 @@ const put=(p,d)=>db.doc(p).set(d);
  put('chatV3Media/'+b,{used:100,items:[{id:'a',bytes:50},{id:'c',bytes:50}]}),
  put('chatV3Media/'+b+'/items/a',{targetUid:a,chunks:1,bytes:50}),
  put('chatV3Media/'+b+'/items/a/chunks/0',{data:'synthetic'}),
+ put('chatV3Media/'+b+'/items/orphan',{targetUid:a,chunks:1,bytes:50}),
  put('chatV3Media/'+b+'/items/c',{targetUid:c,chunks:1,bytes:50}),
  put('users/'+b+'/activity/a',{actor:a}),put('users/'+b+'/activity/c',{actor:c}),
  put('reports/'+b+':'+a,{from:b,to:a})

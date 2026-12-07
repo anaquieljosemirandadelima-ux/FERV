@@ -50,3 +50,16 @@ export async function vaultDelete(name:string){
  tx.oncomplete=()=>resolve();tx.onerror=()=>reject(new Error('Não foi possível limpar o cofre.'));tx.onabort=()=>reject(new Error('Não foi possível limpar o cofre.'));
  });
 }
+
+// Only unambiguous account-scoped pins may be enumerated.
+export async function vaultDeletePrefix(prefix:string){
+ if(!/^ferv\.chat\.peer\.v3\.[0-9a-f.]+_$/.test(prefix))throw Error('Invalid pin prefix');
+ if(!await vaultAvailable())throw Error('Cofre indisponível.');
+ const db=await database();
+ await new Promise<void>((resolve,reject)=>{
+  const tx=db.transaction(STORE,'readwrite'),store=tx.objectStore(STORE);
+  const req=store.openKeyCursor(IDBKeyRange.bound(prefix,prefix+'\uffff'));
+  req.onsuccess=()=>{const cursor=req.result;if(cursor){if(typeof cursor.key==='string'&&cursor.key.startsWith(prefix))store.delete(cursor.key);cursor.continue();}};
+  tx.oncomplete=()=>resolve();tx.onerror=()=>reject(Error('Falha ao limpar pins.'));tx.onabort=()=>reject(Error('Falha ao limpar pins.'));
+ });
+}
