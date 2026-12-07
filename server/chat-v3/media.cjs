@@ -12,7 +12,7 @@ const quota=owner=>'chatV3Media/'+owner;
 const hash=s=>createHash('sha256').update(s).digest('hex');
 function decode(s){check(typeof s==='string'&&s.length<=66000&&/^[A-Za-z0-9+/]+={0,2}$/.test(s),'Invalid media chunk');const b=Buffer.from(s,'base64');check(b.toString('base64')===s&&b.length>0&&b.length<=CHUNK,'Invalid media chunk length');return b;}
 function validate(op,p){
- if(op==='mediaBegin'){exact(p,['mediaId','requestId','targetUid','targetDevices','bytes','digest','albumId']);check(id(p.mediaId)&&request(p.requestId)&&uid(p.targetUid)&&Array.isArray(p.targetDevices)&&p.targetDevices.length>=1&&p.targetDevices.length<=8&&p.targetDevices.every(id)&&new Set(p.targetDevices).size===p.targetDevices.length,'Invalid recipient');check(Number.isSafeInteger(p.bytes)&&p.bytes>40&&p.bytes<=MAX+40&&/^[a-f0-9]{64}$/.test(p.digest),'Invalid media size');check(p.albumId===null||typeof p.albumId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(p.albumId),'Invalid album');}
+ if(op==='mediaBegin'){exact(p,['mediaId','requestId','targetUid','targetDevices','bytes','digest','albumId']);check(id(p.mediaId)&&Array.isArray(p.targetDevices)&&((p.targetUid===null&&p.requestId===null&&p.targetDevices.length===0&&p.albumId!==null)||(request(p.requestId)&&uid(p.targetUid)&&p.targetDevices.length>=1&&p.targetDevices.length<=8&&p.targetDevices.every(id)&&new Set(p.targetDevices).size===p.targetDevices.length)),'Invalid recipient');check(Number.isSafeInteger(p.bytes)&&p.bytes>40&&p.bytes<=MAX+40&&/^[a-f0-9]{64}$/.test(p.digest),'Invalid media size');check(p.albumId===null||typeof p.albumId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(p.albumId),'Invalid album');}
  else if(op==='mediaPut'){exact(p,['mediaId','index','chunk']);check(id(p.mediaId)&&Number.isSafeInteger(p.index)&&p.index>=0&&p.index<44,'Invalid chunk');decode(p.chunk);}
  else if(op==='mediaCommit'||op==='mediaRemove'){exact(p,['mediaId']);check(id(p.mediaId),'Invalid media');}
  else if(op==='mediaInfo'){exact(p,['owner','mediaId']);check(uid(p.owner)&&id(p.mediaId),'Invalid media');}
@@ -26,13 +26,14 @@ async function contact(tx,owner,other,requestId){
 }
 async function album(tx,owner,viewer,albumId,time){
  if(!albumId)return;
+ if(viewer===null){const a=await tx.get('albums/'+albumId);check(a&&a.owner===owner&&!a.archived,'Album unavailable');return;}
  const a=await tx.get('albums/'+albumId),g=await tx.get('albumShares/'+owner+':'+albumId+':'+viewer);
  check(a&&a.owner===owner&&!a.archived&&g&&g.owner===owner&&g.viewer===viewer&&g.albumId===albumId&&g.expiresAt?.toMillis?.()>time,'Album access unavailable');
 }
 async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
  const owner=p.owner??actorUid,ref=path(owner,p.mediaId),m=await tx.get(ref);
  if(op==='mediaBegin'){
-  await contact(tx,actorUid,p.targetUid,p.requestId);await album(tx,actorUid,p.targetUid,p.albumId,time);
+  if(p.targetUid!==null)await contact(tx,actorUid,p.targetUid,p.requestId);await album(tx,actorUid,p.targetUid,p.albumId,time);
   for(const d of p.targetDevices){const remote=await tx.get('chatV3Accounts/'+p.targetUid+'/devices/'+d);check(remote?.active===true,'Recipient revoked');}
   if(m){check(m.actor===actorId&&m.digest===p.digest&&m.bytes===p.bytes&&m.requestId===p.requestId&&m.targetUid===p.targetUid&&JSON.stringify(m.targetDevices)===JSON.stringify(p.targetDevices)&&m.albumId===p.albumId,'Media ID collision');return {chunks:m.chunks};}
   const q=await tx.get(quota(owner)),used=q?.used??0;
@@ -51,7 +52,7 @@ async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
  }
  if(op==='mediaPut'||op==='mediaCommit'){
   check(m.actor===actorId&&m.owner===actorUid&&m.expiresAt>time,'Media upload unavailable');
-  await contact(tx,owner,m.targetUid,m.requestId);await album(tx,owner,m.targetUid,m.albumId,time);
+  if(m.targetUid!==null)await contact(tx,owner,m.targetUid,m.requestId);await album(tx,owner,m.targetUid,m.albumId,time);
   if(op==='mediaPut'){
    const bytes=decode(p.chunk);check(p.index<m.chunks&&bytes.length===Math.min(CHUNK,m.bytes-p.index*CHUNK),'Invalid chunk size');
    const cp=ref+'/chunks/'+p.index,old=await tx.get(cp);
@@ -63,7 +64,7 @@ async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
  }
  check(m.complete&&m.expiresAt>time,'Media expired or incomplete');
  if(owner!==actorUid){check(m.targetUid===actorUid&&m.targetDevices.includes(actorId),'Media access denied');await contact(tx,owner,actorUid,m.requestId);await album(tx,owner,actorUid,m.albumId,time);}
- else check(m.actor===actorId,'Media belongs to a different device');
+ else {check(m.actor===actorId,'Media belongs to a different device');if(m.albumId)await album(tx,owner,null,m.albumId,time);}
  if(op==='mediaInfo')return {bytes:m.bytes,chunks:m.chunks,digest:m.digest,expiresAt:m.expiresAt};
  const chunk=await tx.get(ref+'/chunks/'+p.index);check(p.index<m.chunks&&chunk,'Chunk unavailable');return {chunk:chunk.data};
 }

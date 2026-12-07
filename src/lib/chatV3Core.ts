@@ -122,18 +122,33 @@ export class ChatV3Runtime{
   catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
   return row;
  }
- sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){return this.exclusive(async()=>{
+ private async uploadMedia(requestId:string|null,peer:string|null,devices:RemoteDevice[],file:{data:Uint8Array;name:string;mime:string},albumId:string|null){
   if(file.data.length>MEDIA_MAX||!file.data.length)throw new Error('Limite de arquivo: 2 MB.');
-  const devices=await this.peerDevicesInternal(peer,requestId);
-  if(!devices.length||devices.some(d=>!d.identity))throw new Error('Contato indisponível.');
-  for(const d of devices)if(!await this.verified(peer,d))throw new Error('Verifique os aparelhos do contato.');
   const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
   const data=sealMedia(file.data,secret,nonce);
   const media:MediaPointer={v:1,owner:this.uid,mediaId,name:cleanName(file.name),mime:mediaMime(file.mime),bytes:file.data.length,key:hex(secret),digest:mediaDigest(data),albumId};secret.fill(0);
   await this.call('mediaBegin',{mediaId,requestId,targetUid:peer,targetDevices:devices.map(d=>d.deviceId),bytes:data.length,digest:media.digest,albumId});
   try{for(let i=0;i<Math.ceil(data.length/MEDIA_CHUNK);i++)await this.call('mediaPut',{mediaId,index:i,chunk:encode64(data.slice(i*MEDIA_CHUNK,(i+1)*MEDIA_CHUNK))});await this.call('mediaCommit',{mediaId});}
   catch(e){await this.call('mediaRemove',{mediaId}).catch(()=>{});throw e;}
+  return media;
+ }
+ sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){return this.exclusive(async()=>{
+  const devices=await this.peerDevicesInternal(peer,requestId);
+  if(!devices.length||devices.some(d=>!d.identity))throw new Error('Contato indisponível.');
+  for(const d of devices)if(!await this.verified(peer,d))throw new Error('Verifique os aparelhos do contato.');
+  const media=await this.uploadMedia(requestId,peer,devices,file,albumId);
   return this.sendInternal(requestId,peer,media.name,media);
+ });}
+ albumUpload(albumId:string,file:{data:Uint8Array;name:string;mime:string}){return this.exclusive(async()=>{
+  const m=await this.uploadMedia(null,null,[],file,albumId);
+  await this.storage.setMetadata('ferv.v3.album.'+albumId+'.'+m.mediaId,JSON.stringify(m));return m;
+ });}
+ albumItems(albumId:string){return this.exclusive(async()=>{
+  const prefix='ferv.v3.album.'+albumId+'.',items:MediaPointer[]=[];
+  if(!this.storage.listMetadataKeys)throw new Error('Catálogo local indisponível.');
+  let after:string|undefined;
+  for(;;){const keys=await this.storage.listMetadataKeys({prefix,limit:100,...(after?{after}:{})});for(const k of keys){const raw=await this.storage.getMetadata(k);if(raw){const p=JSON.parse(raw);if(validPointer(p)&&p.albumId===albumId)items.push(p);}}if(keys.length<100)break;after=keys[keys.length-1];}
+  return items;
  });}
  downloadMedia(media:MediaPointer){return this.exclusive(async()=>{
   if(!validPointer(media))throw new Error('Arquivo inválido.');
@@ -142,7 +157,7 @@ export class ChatV3Runtime{
   const data=new Uint8Array(info.bytes);for(let i=0;i<info.chunks;i++){const r=await this.call<{chunk:string}>('mediaGet',{owner:media.owner,mediaId:media.mediaId,index:i});const b=decode64(r.chunk);if(b.length!==Math.min(MEDIA_CHUNK,info.bytes-i*MEDIA_CHUNK))throw new Error('Arquivo incompleto.');data.set(b,i*MEDIA_CHUNK);}
   if(mediaDigest(data)!==media.digest)throw new Error('Arquivo adulterado.');return openMedia(data,media);
  });}
- removeMedia(media:MediaPointer){return this.exclusive(async()=>{if(media.owner!==this.uid)throw new Error('Arquivo não pertence a esta conta.');await this.call('mediaRemove',{mediaId:media.mediaId});});}
+ removeMedia(media:MediaPointer){return this.exclusive(async()=>{if(media.owner!==this.uid)throw new Error('Arquivo não pertence a esta conta.');await this.call('mediaRemove',{mediaId:media.mediaId});if(media.albumId)await this.storage.deleteMetadata('ferv.v3.album.'+media.albumId+'.'+media.mediaId);});}
  private async prepareCopies(row:LocalChatMessage,devices:RemoteDevice[],client:Client){
   if(!row.targetDevices||devices.length!==row.targetDevices.length||devices.some(d=>!row.targetDevices!.includes(d.deviceId)))throw new Error('Aparelhos mudaram. Confira os códigos antes de enviar uma nova mensagem.');
   for(const remote of devices){
@@ -193,6 +208,7 @@ export class ChatV3Runtime{
    // SDK keeps decrypted receive work atomically with the ratchet until
    // completeReceive. History must persist before acknowledgement.
    await this.save({id:e.messageId,requestId,from:peer,to:this.uid,text:payload.text,createdAt:e.createdAt,status:'received',...(payload.media?{media:payload.media}:{})});
+   if(payload.media?.albumId)await this.storage.setMetadata('ferv.v3.album.'+payload.media.albumId+'.'+payload.media.mediaId,JSON.stringify(payload.media));
    await client.completeReceive(outcome.messageId);await this.call('ackEnvelope',{messageId:e.messageId});
   }
  });}

@@ -176,6 +176,9 @@ test('álbuns privados e autorizações temporárias, revogáveis e sem acesso d
  const grant=()=>({owner:'ana',albumId:'al1',viewer:'bia',expiresAt:Timestamp.fromMillis(Date.now()+3600000),createdAt:serverTimestamp()});
  await assertFails(setDoc(share(c),grant()));
  await assertFails(setDoc(share(a),{...grant(),expiresAt:Timestamp.fromMillis(Date.now()-1000)}));
+ await assertFails(setDoc(share(a),grant()));
+ await assertSucceeds(setDoc(doc(a,'requests','ana:bia'),{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
  await assertSucceeds(setDoc(share(a),grant()));
  await assertSucceeds(getDoc(album(b)));
  await assertFails(getDoc(album(c)));
@@ -301,5 +304,29 @@ test('registro V3, desafios e pré-chaves são exclusivos do backend, inclusive 
   for(const parts of [['chatV3Accounts','ana'],['chatV3Accounts','ana','devices','device1'],['chatV3Challenges','nonce']]){
    const ref=doc(db,...parts);await assertFails(getDoc(ref));await assertFails(setDoc(ref,{active:true}));await assertFails(deleteDoc(ref));
   }
+ }
+});
+
+test('presença opt-in só pode ser escrita pelo dono e lida por contato aceito não bloqueado',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));await signup('caio',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore(),c=env.authenticatedContext('caio').firestore();
+ const presence=db=>doc(db,'presence','ana');
+ await assertFails(setDoc(presence(b),{visible:true,activeAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(presence(a),{visible:true,activeAt:serverTimestamp()}));
+ await assertFails(getDoc(presence(b)));await assertFails(getDoc(presence(c)));
+ await assertSucceeds(setDoc(doc(a,'requests','ana:bia'),{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
+ await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));
+ await assertSucceeds(getDoc(presence(b)));await assertFails(getDoc(presence(c)));
+ await assertSucceeds(setDoc(doc(a,'users','ana','blocks','bia'),{createdAt:serverTimestamp()}));
+ await assertFails(getDoc(presence(b)));
+});
+test('notificações lidas são particulares; mídia cifrada e tokens são exclusivos do backend',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const read=db=>doc(db,'users','ana','notificationReads','like:bia:ana');
+ await assertSucceeds(setDoc(read(a),{readAt:serverTimestamp()}));await assertSucceeds(getDoc(read(a)));
+ await assertFails(getDoc(read(b)));await assertFails(setDoc(read(b),{readAt:serverTimestamp()}));
+ for(const p of [['chatV3Media','ana'],['chatV3PushTokens','token'],['chatV3PushAccounts','ana'],['chatV3PushJobs','job']]){
+  await assertFails(getDoc(doc(a,...p)));await assertFails(setDoc(doc(a,...p),{bad:true}));
  }
 });
