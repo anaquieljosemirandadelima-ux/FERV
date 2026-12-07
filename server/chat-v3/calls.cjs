@@ -42,20 +42,22 @@ async function authorized(tx,c){
 }
 function view(c,time){const state=status(c,time);return {...c,state,offer:state==='ringing'||state==='accepted'?c.offer:null,answer:state==='accepted'?c.answer:null};}
 function markers(tx,c,state,time){for(const u of [c.caller,c.callee])tx.set(markerPath(u),{callId:c.callId,requestId:c.requestId,other:u===c.caller?c.callee:c.caller,deviceId:u===c.caller?c.callerDevice:c.calleeDevice,incoming:u===c.callee,mode:c.mode,state,expiresAt:state==='ringing'?c.expiresAt:time});}
+function activity(tx,c,state){for(const u of [c.caller,c.callee])tx.set('users/'+u+'/activity/call:'+c.callId,{actor:u===c.caller?c.callee:c.caller,kind:'call',mode:c.mode,direction:u===c.caller?'outgoing':'incoming',callState:state,requestId:c.requestId,createdAt:c.createdAt});}
+async function finish(tx,c,state,time){const s=await tx.get(slotPath(c.caller)),t=await tx.get(slotPath(c.callee));const {signalExpiresAt,...rest}=c;const ended={...rest,state,offer:null,answer:null,offerProof:null,answerProof:null,endedAt:time};tx.set(callPath(c.callId),ended);activity(tx,ended,state);if(s?.callId===c.callId&&t?.callId===c.callId)markers(tx,ended,state,time);return view(ended,time);}
 async function execute({tx,uid:actor,actorId,operation:op,payload:p,time}){
  const path=callPath(p.callId),old=await tx.get(path);
  if(op==='callStart'){
   check(p.targetUid!==actor,'Cannot call self');
-  const c={callId:p.callId,requestId:p.requestId,caller:actor,callerDevice:actorId,callee:p.targetUid,calleeDevice:p.targetDevice,mode:p.mode,offer:p.offer,offerProof:p.proof,answer:null,answerProof:null,state:'ringing',createdAt:time,expiresAt:time+RING,callerAt:time,calleeAt:0,acceptedAt:null,endedAt:null};
+  const c={callId:p.callId,requestId:p.requestId,caller:actor,callerDevice:actorId,callee:p.targetUid,calleeDevice:p.targetDevice,mode:p.mode,offer:p.offer,offerProof:p.proof,answer:null,answerProof:null,state:'ringing',createdAt:time,expiresAt:time+RING,signalExpiresAt:time+RING,callerAt:time,calleeAt:0,acceptedAt:null,endedAt:null};
   const {a}=await authorized(tx,c);verifyProof(c,'offer',p.offer,p.proof,a.signingPublicKey);
-  if(old){check(old.caller===actor&&old.callerDevice===actorId&&old.offerProof===p.proof,'Call ID collision');return view(old,time);}
+  if(old){check(old.caller===actor&&old.callerDevice===actorId&&old.requestId===c.requestId&&old.callee===c.callee&&old.calleeDevice===c.calleeDevice&&old.mode===c.mode,'Call ID collision');if(live(old,time))check(old.offerProof===p.proof,'Call ID collision');return view(old,time);}
   const s=await tx.get(slotPath(c.caller)),t=await tx.get(slotPath(c.callee));
   for(const slot of [s,t])if(slot?.callId)check(!live(await tx.get(callPath(slot.callId)),time),'Account busy');
   check(!s?.lastStart||time-s.lastStart>=8000,'Call rate limit');
   tx.create(path,c);tx.set(slotPath(c.caller),{callId:c.callId,lastStart:time});tx.set(slotPath(c.callee),{callId:c.callId,lastStart:t?.lastStart??0});markers(tx,c,'ringing',time);
   const job=sha('call:'+c.callId);
   tx.create('chatV3PushJobs/'+job,{target:c.callee,actor:c.caller,requestId:c.requestId,kind:'call',status:'pending',createdAt:time,attempts:0});
-  tx.create('users/'+c.callee+'/activity/call:'+c.callId,{actor:c.caller,kind:'call',requestId:c.requestId,createdAt:time});
+  activity(tx,c,'ringing');
   return {...view(c,time),pushJob:job};
  }
  check(old,'Call unavailable');
@@ -64,25 +66,29 @@ async function execute({tx,uid:actor,actorId,operation:op,payload:p,time}){
  const current=status(old,time);
  if(op==='callEnd'||op==='callDecline'){
   check(op!=='callDecline'||callee,'Only recipient can decline');
-  if(!live(old,time))return view(old,time);
-  const next=op==='callDecline'&&current==='ringing'?'declined':'ended';
-  const s=await tx.get(slotPath(old.caller)),t=await tx.get(slotPath(old.callee));
-  const ended={...old,state:next,offer:null,answer:null,endedAt:time};tx.set(path,ended);
-  // Never overwrite a newer invite.
-  if(s?.callId===old.callId&&t?.callId===old.callId)markers(tx,ended,next,time);
-  return view(ended,time);
+  if(!live(old,time))return old.signalExpiresAt?finish(tx,old,current,time):view(old,time);
+  const next=op==='callDecline'&&current==='ringing'?'declined':'ended';return finish(tx,old,next,time);
  }
  const {b}=await authorized(tx,old);
  if(op==='callAccept'){
   check(callee&&current==='ringing','Call not ringing');
   verifyProof(old,'answer',p.answer,p.proof,b.signingPublicKey);
-  const next={...old,state:'accepted',answer:p.answer,answerProof:p.proof,acceptedAt:time,callerAt:time,calleeAt:time,expiresAt:time+MAX_DURATION};
-  tx.set(path,next);markers(tx,next,'accepted',time);return view(next,time);
+  const next={...old,state:'accepted',answer:p.answer,answerProof:p.proof,acceptedAt:time,callerAt:time,calleeAt:time,expiresAt:time+MAX_DURATION,signalExpiresAt:time+LEASE};
+  tx.set(path,next);markers(tx,next,'accepted',time);activity(tx,next,'accepted');return view(next,time);
  }
  if(op==='callPoll'){
-  if(current==='accepted'){const next={...old,[caller?'callerAt':'calleeAt']:time};tx.set(path,next);return view(next,time);}
+  if(current==='accepted'){const next={...old,[caller?'callerAt':'calleeAt']:time};next.signalExpiresAt=Math.min(next.expiresAt,next.callerAt+LEASE,next.calleeAt+LEASE);tx.set(path,next);return view(next,time);}
+  if(old.signalExpiresAt&&current!=='ringing')return finish(tx,old,current,time);
   return view(old,time);
  }
  throw Error('Unsupported call operation');
 }
-module.exports={validate,execute,proofText,status};
+// Only the server invokes cleanup. The single-field expiry query needs no composite index.
+async function drainCalls(db,time=Date.now()){
+ const snapshot=await db.collection('chatV3Calls').where('signalExpiresAt','<=',time).limit(20).get();
+ for(const d of snapshot.docs)await db.runTransaction(async tx=>{
+  const adapter={get:async path=>{const s=await tx.get(db.doc(path));return s.exists?s.data():null;},set:(path,value)=>tx.set(db.doc(path),value)};
+  const c=await adapter.get(callPath(d.id));if(c?.signalExpiresAt&&c.signalExpiresAt<=time&&!live(c,time))await finish(adapter,c,status(c,time),time);
+ });
+}
+module.exports={validate,execute,proofText,status,drainCalls};

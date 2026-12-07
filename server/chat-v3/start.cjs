@@ -22,4 +22,4 @@ http.createServer(handle).listen(port,'0.0.0.0',()=>console.log('FERV chat servi
 
 // Best-effort durable outbox retry while the approved Node host is running.
 // FCM itself delivers notification payloads while Android is backgrounded.
-let draining=false;setInterval(()=>{if(draining)return;draining=true;void handle.drainPush().catch(()=>{}).finally(()=>{draining=false;});},60000).unref();
+let draining=false;setInterval(()=>{if(draining)return;draining=true;void Promise.allSettled([handle.drainPush(),handle.drainCalls()]).finally(()=>{draining=false;});},60000).unref();

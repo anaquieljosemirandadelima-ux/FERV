@@ -144,6 +144,7 @@ test('chamada não atendida expira e não permite aceitar fora do prazo',async()
  await perform('alice','callStart',aid,{callId,requestId:c.requestId,targetUid:'bob',targetDevice:bid,mode:'audio',offer,proof:proof('offer',offer,a)},a);
  clock+=61000;
  expect((await perform('bob','callPoll',bid,{callId},b)).state).toBe('missed');
+ await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore();const {getDoc}=require('firebase/firestore');const c=(await getDoc(doc(d,'chatV3Calls',callId))).data();expect(c.offer).toBeNull();expect(c.answerProof).toBeNull();expect(c.signalExpiresAt).toBeUndefined();expect((await getDoc(doc(d,'users','bob','activity','call:'+callId))).data().callState).toBe('missed');});
  await expect(perform('bob','callAccept',bid,{callId,answer,proof:proof('answer',answer,b)},b)).rejects.toThrow(/not ringing/);
 });
 
