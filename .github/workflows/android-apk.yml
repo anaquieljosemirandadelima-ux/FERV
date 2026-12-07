@@ -39,7 +39,13 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Verify secure production backend before signing
-        run: node scripts/verify-release.cjs --probe
+        run: |
+          # Production deploy on Vercel may still be building right after a push to main: retry for up to 15 minutes.
+          for i in $(seq 1 30); do
+            node scripts/verify-release.cjs --probe && exit 0
+            echo "relay not ready yet (attempt $i/30), waiting 30s"; sleep 30
+          done
+          exit 1
       - name: Validate Firebase configuration against permanent Android signing key
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
