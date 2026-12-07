@@ -1,0 +1,114 @@
+name: FERV - publicar regras e indices Firestore (autorizado)
+# Authorized by the owner on 2026-12-07 (project thread decision). Publishes firestore.rules and
+# firestore.indexes.json from this branch to fervo-c7b72 after saving a backup of the active
+# rules and indexes. Never deletes existing indexes (no --force). Runs only when this file changes.
+on:
+  pull_request:
+    branches: [ferv-integracao, main]
+    paths: ['.github/workflows/ferv-firestore-publish.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ferv-firestore-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Write deploy credential to a temporary file
+        env:
+          CRED: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
+        run: |
+          umask 077
+          printf '%s' "$CRED" > "$RUNNER_TEMP/deploy.json"
+          node -e "const c=require(process.argv[1]);if(c.project_id!=='fervo-c7b72'||!c.private_key)process.exit(1);console.log('::notice title=FERV publish::credential project ok, account domain ok='+c.client_email.endsWith('@fervo-c7b72.iam.gserviceaccount.com'))" "$RUNNER_TEMP/deploy.json"
+      - name: Backup active rules and indexes
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/deploy.json
+        run: |
+          python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/pip" -q install --disable-pip-version-check google-auth requests
+          "$RUNNER_TEMP/v/bin/python" - <<'PY'
+          import json,os,hashlib,pathlib
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+          c=service_account.Credentials.from_service_account_file(os.environ['GOOGLE_APPLICATION_CREDENTIALS'],scopes=['https://www.googleapis.com/auth/cloud-platform'])
+          s=AuthorizedSession(c);out=pathlib.Path('firestore-backup');out.mkdir()
+          r=s.get('https://firebaserules.googleapis.com/v1/projects/fervo-c7b72/releases/cloud.firestore',timeout=30);r.raise_for_status();rel=r.json()
+          rs=s.get('https://firebaserules.googleapis.com/v1/'+rel['rulesetName'],timeout=30);rs.raise_for_status()
+          (out/'release.json').write_text(json.dumps(rel,indent=2));(out/'ruleset.json').write_text(json.dumps(rs.json(),indent=2))
+          for f in rs.json()['source']['files']:print('::notice title=FERV backup::previous ruleset '+rel['rulesetName'].split('/')[-1]+' '+f['name']+' sha256 '+hashlib.sha256(f['content'].encode()).hexdigest())
+          ix=s.get('https://firestore.googleapis.com/v1/projects/fervo-c7b72/databases/(default)/collectionGroups/-/indexes',timeout=30)
+          if ix.ok:(out/'indexes.json').write_text(json.dumps(ix.json(),indent=2));print('::notice title=FERV backup::previous composite indexes '+str(len(ix.json().get('indexes',[]))))
+          else:print('::notice title=FERV backup::index listing HTTP '+str(ix.status_code))
+          print('::notice title=FERV backup::candidate firestore.rules sha256 '+hashlib.sha256(pathlib.Path('firestore.rules').read_bytes()).hexdigest())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FERV-firestore-backup
+          path: firestore-backup/
+          retention-days: 90
+          if-no-files-found: error
+      - name: Publish rules and index overrides via REST (no Service Usage permission needed)
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/deploy.json
+        run: |
+          "$RUNNER_TEMP/v/bin/python" - <<'PY'
+          import os,json,pathlib,sys
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+          c=service_account.Credentials.from_service_account_file(os.environ['GOOGLE_APPLICATION_CREDENTIALS'],scopes=['https://www.googleapis.com/auth/cloud-platform'])
+          s=AuthorizedSession(c);note=lambda m:print('::notice title=FERV publish::'+m)
+          base='https://firebaserules.googleapis.com/v1/projects/fervo-c7b72'
+          cand=pathlib.Path('firestore.rules').read_text()
+          note('account '+c.service_account_email.split('@')[0])
+          pr=s.post('https://cloudresourcemanager.googleapis.com/v1/projects/fervo-c7b72:testIamPermissions',json={'permissions':['datastore.indexes.list','datastore.indexes.create','datastore.indexes.update']},timeout=30)
+          note('IAM probe HTTP '+str(pr.status_code)+' granted: '+(' '.join(pr.json().get('permissions',[])) or 'none'))
+          active=s.get(base+'/releases/cloud.firestore',timeout=30).json()
+          files=s.get('https://firebaserules.googleapis.com/v1/'+active['rulesetName'],timeout=30).json()['source']['files']
+          if any(f['content']==cand for f in files):note('rules already active, not republished')
+          else:
+           r=s.post(base+'/rulesets',json={'source':{'files':[{'name':'firestore.rules','content':pathlib.Path('firestore.rules').read_text()}]}},timeout=60)
+           if not r.ok:note('ruleset create HTTP '+str(r.status_code)+' '+r.text[:300].replace('\n',' '));sys.exit(1)
+           name=r.json()['name'];note('ruleset created '+name.split('/')[-1])
+           u=s.patch(base+'/releases/cloud.firestore',json={'release':{'name':base[len('https://firebaserules.googleapis.com/v1/'):]+'/releases/cloud.firestore','rulesetName':name}},timeout=60)
+           if not u.ok:note('release update HTTP '+str(u.status_code)+' '+u.text[:300].replace('\n',' '));sys.exit(1)
+           note('rules PUBLISHED')
+          fs='https://firestore.googleapis.com/v1/projects/fervo-c7b72/databases/(default)/collectionGroups/'
+          d=json.loads(pathlib.Path('firestore.indexes.json').read_text());failed=0
+          for ix in d.get('indexes',[]):
+           body={'queryScope':ix.get('queryScope','COLLECTION'),'fields':ix['fields']}
+           x=s.post(fs+ix['collectionGroup']+'/indexes',json=body,timeout=60)
+           if x.status_code==409:note('index exists '+ix['collectionGroup'])
+           elif x.ok:note('index created '+ix['collectionGroup'])
+           else:failed+=1;note('index '+ix['collectionGroup']+' HTTP '+str(x.status_code))
+          for f in d.get('fieldOverrides',[]):
+           idx=[{'queryScope':i['queryScope'],'fields':[{'fieldPath':f['fieldPath'],**({'order':i['order']} if 'order' in i else {'arrayConfig':i['arrayConfig']})}]} for i in f['indexes']]
+           x=s.patch(fs+f['collectionGroup']+'/fields/'+f['fieldPath'],params={'updateMask':'indexConfig'},json={'indexConfig':{'indexes':idx}},timeout=60)
+           if x.ok:note('field override applied '+f['collectionGroup']+'.'+f['fieldPath']+' (index builds in background)')
+           else:failed+=1;note('field override '+f['collectionGroup']+'.'+f['fieldPath']+' HTTP '+str(x.status_code)+' '+x.text[:200].replace('\n',' '))
+          if failed:note(str(failed)+' index operations failed');sys.exit(1)
+          note('indexes PUBLISHED')
+          PY
+      - name: Confirm active rules match candidate
+        if: always()
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/deploy.json
+        run: |
+          "$RUNNER_TEMP/v/bin/python" - <<'PY'
+          import os,hashlib,pathlib
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+          c=service_account.Credentials.from_service_account_file(os.environ['GOOGLE_APPLICATION_CREDENTIALS'],scopes=['https://www.googleapis.com/auth/cloud-platform'])
+          s=AuthorizedSession(c);rel=s.get('https://firebaserules.googleapis.com/v1/projects/fervo-c7b72/releases/cloud.firestore',timeout=30).json()
+          files=s.get('https://firebaserules.googleapis.com/v1/'+rel['rulesetName'],timeout=30).json()['source']['files']
+          cand=hashlib.sha256(pathlib.Path('firestore.rules').read_bytes()).hexdigest()
+          print('::notice title=FERV publish::active ruleset '+rel['rulesetName'].split('/')[-1]+' matches candidate='+str(any(hashlib.sha256(f['content'].encode()).hexdigest()==cand for f in files)))
+          PY
+      - name: Remove credential file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy.json"

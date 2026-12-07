@@ -1,20 +1,59 @@
 import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect, useState } from 'react';
+import {doc,onSnapshot} from 'firebase/firestore';
+import {db} from '@/lib/firebase';
+import {useReducedMotion} from '@/lib/useReducedMotion';
+import {PrivacyShield} from '@/components/PrivacyShield';
+import {type Restriction} from '@/lib/moderation';
+import {deleteAccount,finishDeletionOnDevice} from '@/lib/accountDeletion';
+import {resumeLocalDeletions} from '@/lib/localDeletion';
+import {clearTemporaryMediaAtStartup} from '@/lib/tempMedia';
+import { chatV3Enabled } from '@/lib/chatV3Enabled';
+import { ensureIdentity } from '@/lib/chatKeys';
+import { signOut } from '@/lib/googleSignIn';
+import { friendlyError } from '@/lib/errors';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
+import {CallInviteProvider} from '@/context/CallInviteProvider';
+import {NotificationProvider} from '@/context/NotificationProvider';
 import { AuthProvider, useAuth } from '@/context/AuthProvider';
 import { LogoTile } from '@/components/Logo';
-import { GhostButton, Notice } from '@/components/ui';
+import { Field, GhostButton, Notice, PrimaryButton } from '@/components/ui';
 import { C, T } from '@/theme';
 
 export const unstable_settings = { anchor: 'index' };
 
 function Gate() {
-  const { status, error, reload } = useAuth();
-  const path = usePathname();
+  const { status, error, reload, user } = useAuth();
+  const [exitError,setExitError]=useState<string|null>(null);
+  const [localReady,setLocalReady]=useState(false),[localError,setLocalError]=useState(false),[localRetry,setLocalRetry]=useState(0);
+  useEffect(()=>{if(localReady&&!chatV3Enabled&&status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[localReady,status,user?.uid]);
+  useEffect(()=>{let live=true;setLocalReady(false);setLocalError(false);void clearTemporaryMediaAtStartup().then(()=>resumeLocalDeletions()).then(()=>{if(live)setLocalReady(true);}).catch(()=>{if(live)setLocalError(true);});return()=>{live=false;};},[localRetry]);
+  const [exiting,setExiting]=useState(false),[deleteConfirm,setDeleteConfirm]=useState(''),[showDelete,setShowDelete]=useState(false);
+  const [confirmedRequest,setConfirmedRequest]=useState<{uid:string;confirmed:boolean}|null>(null);
+  const path = usePathname(),reduced=useReducedMotion();
+  const [restrictionState,setRestrictionState]=useState<{uid:string;retry:number;restriction:Restriction|null;error:boolean}|null>(null),[restrictionRetry,setRestrictionRetry]=useState(0);
+  const uid=user?.uid;
+  // A previous user's successful check must never authorize the next user.
+  const currentRestriction=restrictionState?.uid===uid&&restrictionState?.retry===restrictionRetry?restrictionState:null;
+  const restriction=currentRestriction?.restriction??null,restrictionChecked=!!currentRestriction&&!currentRestriction.error,restrictionError=!!currentRestriction?.error;
+  useEffect(()=>{
+   setRestrictionState(null);setExitError(null);setDeleteConfirm('');setShowDelete(false);
+   if(!chatV3Enabled||status!=='ready'||!uid)return;
+   let live=true;
+   const stop=onSnapshot(doc(db(),'accountRestrictions',uid),{includeMetadataChanges:true},s=>{
+    if(live&&!s.metadata.fromCache)setRestrictionState({uid,retry:restrictionRetry,restriction:s.exists()?s.data() as Restriction:null,error:false});
+   },()=>{if(live)setRestrictionState({uid,retry:restrictionRetry,restriction:null,error:true});});
+   return()=>{live=false;stop();};
+  },[status,uid,restrictionRetry]);
+  useEffect(()=>{setConfirmedRequest(null);if(!chatV3Enabled||!uid||status!=='ready'||!restriction)return;let live=true;const stop=onSnapshot(doc(db(),'privacyRequests',uid),{includeMetadataChanges:true},s=>{if(live&&!s.metadata.fromCache){const v=s.data();setConfirmedRequest({uid,confirmed:v?.uid===uid&&v?.confirmed===true&&['pending','processing','completed'].includes(v.state)});}},()=>{if(live)setConfirmedRequest(null);});return()=>{live=false;stop();};},[uid,status,restriction?.kind]);
+  const deletionConfirmed=confirmedRequest?.uid===uid&&confirmedRequest?.confirmed===true;
+  const sensitive=path.startsWith('/chat/')||path.startsWith('/album/')||path==='/seguranca-conversas'||path==='/privacidade'||path==='/moderacao';
   const devPreview = __DEV__ && path.startsWith('/dev');
 
+  if(!localReady){return <Center><LogoTile size={80}/>{localError?<><Notice>Não foi possível concluir a limpeza local confirmada. Feche outras abas ou telas do FERV e tente novamente. Nenhum histórico de outras contas será apagado.</Notice><GhostButton title="Repetir limpeza" onPress={()=>setLocalRetry(v=>v+1)}/></>:<ActivityIndicator color={C.ink}/>}</Center>;}
   if (status === 'unconfigured' && !devPreview) {
     return (
       <Center>
@@ -32,13 +71,16 @@ function Gate() {
       <Center>
         <Text style={[T.sheetTitle, { textAlign: 'center' }]}>Não foi possível carregar sua conta</Text>
         <Text style={[T.bodyMuted, { textAlign: 'center', marginVertical: 12 }]}>{error}</Text>
-        <GhostButton title="Tentar de novo" onPress={() => void reload()} />
+        <GhostButton title="Tentar de novo" onPress={() => {setExitError(null);void reload();}} />
+        {!exiting?<GhostButton title="Sair e usar outra conta" onPress={()=>{setExiting(true);setExitError(null);void signOut().then(()=>reload()).catch(e=>setExitError(friendlyError(e))).finally(()=>setExiting(false));}}/>:<ActivityIndicator color={C.ink}/>}
+        {exitError?<Text style={[T.small,{color:C.danger}]}>{exitError}</Text>:null}
       </Center>
     );
   }
 
+  if(chatV3Enabled&&status==='ready'&&!devPreview&&(!restrictionChecked||restriction)){return <Center><LogoTile size={80}/><Text style={T.title}>{restriction?restriction.kind==='deletion_requested'?'Exclusão solicitada':'Conta restrita':restrictionError?'Não foi possível verificar sua conta':'Verificando conta'}</Text><Notice>{restriction?restriction.kind==='deletion_requested'?'Sua solicitação está registrada. O perfil está oculto e o acesso está restrito até o processamento.':'Seu acesso está suspenso. A decisão pode ser revista por um moderador autorizado.':'É necessária uma verificação segura da conta antes de continuar.'}</Notice>{restrictionError?<GhostButton title="Tentar novamente" onPress={()=>setRestrictionRetry(v=>v+1)}/>:null}{restriction?.kind==='suspended'&&!deletionConfirmed?<><GhostButton title="Solicitar exclusão" danger onPress={()=>setShowDelete(v=>!v)}/>{showDelete?<><Notice>Digite EXCLUIR. A conta permanecerá restrita enquanto o servidor processa a solicitação. Se a autenticação estiver expirada, saia e entre novamente.</Notice><Field label="Confirme com EXCLUIR" value={deleteConfirm} onChangeText={setDeleteConfirm} maxLength={7} autoCapitalize="characters"/><PrimaryButton title="Confirmar exclusão" loading={exiting} disabled={deleteConfirm!=='EXCLUIR'} onPress={()=>{setExiting(true);void deleteAccount().catch(e=>setExitError(friendlyError(e))).finally(()=>setExiting(false));}}/></>:null}</>:null}{(restriction?.kind==='deletion_requested'||deletionConfirmed)&&user?.uid?<PrimaryButton title="Finalizar limpeza neste aparelho e sair" loading={exiting} onPress={()=>{if(exiting)return;setExiting(true);setExitError(null);void finishDeletionOnDevice(user.uid).catch(e=>setExitError(friendlyError(e))).finally(()=>setExiting(false));}}/>:<GhostButton title="Sair" onPress={()=>void signOut().catch(e=>setExitError(friendlyError(e)))}/>}{exitError?<Text style={T.small}>{exitError}</Text>:null}</Center>;}
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+    <NotificationProvider><CallInviteProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: reduced?'none':'slide_from_right' }}>
       <Stack.Screen name="index" />
       <Stack.Screen name="+not-found" />
       <Stack.Protected guard={status === 'signedOut'}>
@@ -50,12 +92,17 @@ function Gate() {
       <Stack.Protected guard={status === 'ready'}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="editar-perfil" />
+        <Stack.Screen name="chat/[id]" />
+        <Stack.Screen name="album/[id]" />
+        <Stack.Screen name="seguranca-conversas" />
+        <Stack.Screen name="moderacao" />
+        <Stack.Screen name="privacidade" />
       </Stack.Protected>
       <Stack.Protected guard={__DEV__}>
         <Stack.Screen name="dev/anexos" />
         <Stack.Screen name="dev/abas" />
       </Stack.Protected>
-    </Stack>
+    </Stack><PrivacyShield enabled={status==='ready'&&sensitive}/></CallInviteProvider></NotificationProvider>
   );
 }
 

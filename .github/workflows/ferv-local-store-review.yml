@@ -1,0 +1,30 @@
+name: FERV - revisar API de limpeza local SDK
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['.github/workflows/ferv-local-store-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const root='node_modules/@open-e2ee/signal-protocol-sdk';
+          function walk(p){for(const d of fs.readdirSync(p,{withFileTypes:true})){const f=path.join(p,d.name);if(d.isDirectory())walk(f);else if(/\/local\/.*(expo|web-sqlite|store)/.test(f)&&/\.(d\.ts|js|mjs)$/.test(f)){const s=fs.readFileSync(f,'utf8');if(s.length<80000){console.log('FERV_API '+f);for(const l of s.split('\n'))if(/delete|destroy|clear|wipe|SecureStore|keychain|databaseName|indexedDB|close\(/i.test(l))console.log(l.slice(0,500));}}}}
+          for(const name of ['expo','web-sqlite','node'])for(const file of ['index.d.ts','adapter.d.ts','adapter.js']){
+            const p=path.join(root,'dist/local/store',name,file);if(!fs.existsSync(p))throw Error('Missing SDK source: '+name+'/'+file);const s=fs.readFileSync(p,'utf8');console.log('FERV_RESET_API '+name+'/'+file);if(file.endsWith('.d.ts'))console.log(s);else{const lines=s.split('\n');const at=lines.findIndex(l=>/function reset(Expo|WebSqlite|Node)Store/.test(l));if(at<0)throw Error('Reset implementation missing: '+name);console.log(lines.slice(Math.max(0,at-12),at+65).join('\n'));}
+          }
+          JS

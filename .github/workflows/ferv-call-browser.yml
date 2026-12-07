@@ -1,0 +1,27 @@
+name: FERV - chamadas reais WebRTC no Chromium
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['src/lib/callMedia*','src/lib/callProtocol.ts','tests/chat-v3/browser-call*','.github/workflows/ferv-call-browser.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  call:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          mkdir "$RUNNER_TEMP/ferv-call"
+          cp tests/chat-v3/browser-call.* src/lib/callMedia*.ts src/lib/callProtocol.ts src/lib/chatCrypto.ts src/lib/mediaCrypto.ts "$RUNNER_TEMP/ferv-call/"
+          cd "$RUNNER_TEMP/ferv-call"
+          npm init -y >/dev/null
+          npm pkg set type=module
+          npm install --save-exact --no-audit --no-fund playwright@1.56.1 esbuild@0.25.12 tweetnacl@1.0.3
+          node browser-call.mjs

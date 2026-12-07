@@ -1,0 +1,38 @@
+name: FERV - avaliacao isolada de protocolo ratchet
+on:
+  push:
+    branches: [ferv-integracao]
+    paths:
+      - 'tests/chat-v3/**'
+      - 'src/lib/chatV3Core.ts'
+      - 'src/lib/mediaCrypto.ts'
+      - 'src/lib/callProtocol.ts'
+      - 'src/lib/chatV3Transport.ts'
+      - 'server/chat-v3/**'
+      - '.github/workflows/chat-v3-protocol-evaluation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Evaluate exact SDK version without changing app dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/ferv-protocol"
+          cp tests/chat-v3/*.mjs tests/chat-v3/*.ts server/chat-v3/*.cjs src/lib/chatV3Core.ts src/lib/chatV3Transport.ts src/lib/chatCrypto.ts src/lib/mediaCrypto.ts src/lib/callProtocol.ts "$RUNNER_TEMP/ferv-protocol/"
+          cd "$RUNNER_TEMP/ferv-protocol"
+          npm init -y >/dev/null
+          npm pkg set type=module
+          npm install --save-exact --ignore-scripts --omit=optional --no-audit --no-fund --legacy-peer-deps @open-e2ee/signal-protocol-sdk@15.0.0
+          node protocol-smoke.mjs
+          node relay-smoke.mjs
+          npm install --save-exact --no-audit --no-fund --legacy-peer-deps tweetnacl@1.0.3 tsx@4.20.6 better-sqlite3-multiple-ciphers@13.0.3
+          npx --no-install tsx runtime-persistence.ts

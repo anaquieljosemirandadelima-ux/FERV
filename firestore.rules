@@ -5,16 +5,28 @@ service cloud.firestore {
 
     function signedIn() { return request.auth != null; }
     function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
-    // 18 anos ≈ 6575 dias (arredondado para cima, inclui anos bissextos).
-    function adultBirth(ts) { return ts is timestamp && ts <= request.time - duration.value(6575, 'd') && ts >= request.time - duration.value(36525, 'd'); }
-    function hasAccount() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    // Idade de calendário UTC, igual ao cálculo no aplicativo. Sem aproximação por dias.
+    function ageAt(ts) {
+      return request.time.year() - ts.year() -
+        ((request.time.month() < ts.month() ||
+         (request.time.month() == ts.month() && request.time.day() < ts.day())) ? 1 : 0);
+    }
+    function adultBirth(ts) {
+      return ts is timestamp && ts <= request.time && ageAt(ts) >= 18 && ageAt(ts) <= 100;
+    }
+    function unrestricted(uid) { return !exists(/databases/$(database)/documents/accountRestrictions/$(uid)); }
+    function hasAccount() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && unrestricted(request.auth.uid); }
+    function notBlocked(a,b) {
+      return !exists(/databases/$(database)/documents/users/$(a)/blocks/$(b))
+        && !exists(/databases/$(database)/documents/users/$(b)/blocks/$(a));
+    }
     function strList(v, max) { return v is list && v.size() <= max; }
     function optNum(v, lo, hi) { return v == null || (v is number && v >= lo && v <= hi); }
 
     // Dados privados: só a própria pessoa lê. Data de nascimento não muda depois do cadastro.
     match /users/{uid} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid)
+      allow create: if isOwner(uid) && unrestricted(uid)
         && request.resource.data.keys().hasOnly(['email', 'birthDate', 'adultSelfDeclared', 'termsAcceptedAt', 'createdAt'])
         && adultBirth(request.resource.data.birthDate)
         && request.resource.data.adultSelfDeclared == true
@@ -37,13 +49,271 @@ service cloud.firestore {
           && d.visible is bool
           && d.updatedAt == request.time;
       }
-      allow read: if hasAccount();
+      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true && unrestricted(uid) && notBlocked(request.auth.uid,uid));
+      allow list: if false;
       // No cadastro o perfil é criado no mesmo lote que users/{uid}; getAfter confere a data de nascimento.
-      allow create: if isOwner(uid) && validProfile(request.resource.data)
-        && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
+      allow create: if isOwner(uid) && unrestricted(uid) && validProfile(request.resource.data)
+        && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate)
+        && request.resource.data.age == ageAt(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
       // A idade não pode ser editada pelo app.
-      allow update: if isOwner(uid) && validProfile(request.resource.data) && request.resource.data.age == resource.data.age;
+      allow update: if isOwner(uid) && hasAccount() && validProfile(request.resource.data) && request.resource.data.age == resource.data.age
+        && (request.resource.data.visible == true || !existsAfter(/databases/$(database)/documents/discoveries/$(uid)));
       allow delete: if false;
     }
+
+    // Descoberta opt-in: somente geohash reduzido, sem coordenadas.
+    match /discoveries/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
+      allow create, update: if isOwner(uid) && hasAccount()
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true
+        && request.resource.data.keys().hasOnly(['geohash','updatedAt'])
+        && request.resource.data.geohash is string
+        && request.resource.data.geohash.matches('^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$')
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid);
+    }
+    function targetVisible(uid) {
+      return unrestricted(uid) && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true;
+    }
+    function validRelation(id,d) {
+      return hasAccount() && d.from == request.auth.uid && d.to is string
+        && d.from != d.to && id == d.from + ':' + d.to
+        && targetVisible(d.to) && notBlocked(d.from,d.to) && d.createdAt == request.time;
+    }
+    function relationParty(d) {
+      return hasAccount() && (d.from == request.auth.uid || d.to == request.auth.uid);
+    }
+    // Consulta de existência para transações idempotentes, restrita aos dois participantes do ID.
+    function relationKeyParty(id) {
+      let pair = id.split(':');
+      return hasAccount() && pair.size() == 2 && request.auth.uid in pair;
+    }
+    match /likes/{id} {
+      allow get: if relationKeyParty(id) && (resource == null || relationParty(resource.data));
+      allow list: if relationParty(resource.data) && request.query.limit <= 100;
+      allow create: if validRelation(id,request.resource.data)
+        && request.resource.data.keys().hasOnly(['from','to','createdAt']);
+      allow update: if false;
+      allow delete: if hasAccount() && resource.data.from == request.auth.uid;
+    }
+    match /requests/{id} {
+      allow get: if relationKeyParty(id) && (resource == null || relationParty(resource.data));
+      allow list: if relationParty(resource.data) && request.query.limit <= 100;
+      allow create: if validRelation(id,request.resource.data)
+        && request.resource.data.keys().hasOnly(['from','to','status','createdAt','updatedAt'])
+        && request.resource.data.status == 'pending' && request.resource.data.updatedAt == request.time
+        && !existsAfter(/databases/$(database)/documents/requests/$(request.resource.data.to + ':' + request.auth.uid));
+      allow update: if hasAccount() && resource.data.to == request.auth.uid
+        && resource.data.status == 'pending'
+        && notBlocked(resource.data.from,resource.data.to) && unrestricted(resource.data.from) && unrestricted(resource.data.to)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
+        && request.resource.data.status in ['accepted','declined']
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if hasAccount() && resource.data.from == request.auth.uid && resource.data.status == 'pending';
+    }
+
+    // Listas privadas. Bloqueios são consultados pelas regras, nunca expostos ao bloqueado.
+    match /users/{uid}/blocks/{other} {
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create: if isOwner(uid) && hasAccount() && uid != other
+        && unrestricted(other) && exists(/databases/$(database)/documents/users/$(other))
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isOwner(uid);
+    }
+    match /users/{uid}/favorites/{other} {
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create: if isOwner(uid) && hasAccount() && uid != other
+        && targetVisible(other) && notBlocked(uid,other)
+        && request.resource.data.keys().hasOnly(['createdAt'])
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isOwner(uid);
+    }
+    // Uma denúncia por par. Leitura/moderação exclusiva de backend privilegiado.
+    match /reports/{id} {
+      allow create: if hasAccount() && request.resource.data.from == request.auth.uid
+        && request.resource.data.to is string
+        && request.resource.data.to != request.auth.uid
+        && id == request.auth.uid + ':' + request.resource.data.to
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.to))
+        && request.resource.data.keys().hasOnly(['from','to','reason','createdAt'])
+        && request.resource.data.reason in ['harassment','spam','underage','impersonation','other']
+        && request.resource.data.createdAt == request.time;
+      // O denunciante pode confirmar o próprio registro; o denunciado não recebe acesso.
+      allow get: if hasAccount() && id.split(':').size() == 2 && id.split(':')[0] == request.auth.uid
+        && (resource == null || resource.data.from == request.auth.uid);
+      allow list, update, delete: if false;
+    }
+
+    // Chave pública imutável; material privado nunca é enviado ao Firebase.
+    match /chatKeys/{uid} {
+      allow get: if hasAccount() && (isOwner(uid) || (targetVisible(uid) && notBlocked(uid,request.auth.uid)));
+      allow list: if false;
+      allow create: if isOwner(uid) && hasAccount()
+        && request.resource.data.keys().hasOnly(['publicKey','createdAt'])
+        && request.resource.data.publicKey is string && request.resource.data.publicKey.matches('^[0-9a-f]{64}$')
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+    match /requests/{requestId}/messages/{messageId} {
+      function acceptedContact() {
+        let contact = get(/databases/$(database)/documents/requests/$(requestId)).data;
+        return hasAccount() && contact.status == 'accepted'
+          && (contact.from == request.auth.uid || contact.to == request.auth.uid)
+          && notBlocked(contact.from,contact.to) && unrestricted(contact.from) && unrestricted(contact.to);
+      }
+      function validEnvelope(d) {
+        return d.keys().hasOnly(['senderId','format','ciphertext','createdAt'])
+          && d.senderId == request.auth.uid
+          && d.format == 'ferv-box-v2'
+          && d.ciphertext is string && d.ciphertext.size() >= 82 && d.ciphertext.size() <= 48000
+          && d.ciphertext.matches('^([0-9a-f]{2})+$')
+          && d.createdAt == request.time;
+      }
+      function bothKeys() {
+        let contact = get(/databases/$(database)/documents/requests/$(requestId)).data;
+        return exists(/databases/$(database)/documents/chatKeys/$(contact.from))
+          && exists(/databases/$(database)/documents/chatKeys/$(contact.to));
+      }
+      allow get: if acceptedContact();
+      allow list: if acceptedContact() && request.query.limit <= 100;
+      allow create: if acceptedContact() && validEnvelope(request.resource.data) && bothKeys();
+      allow update, delete: if false;
+    }
+    // Configuração particular do participante. Não modifica a conversa para a outra conta.
+    match /users/{uid}/conversationPreferences/{requestId} {
+      function ownContact() {
+        let contact = get(/databases/$(database)/documents/requests/$(requestId)).data;
+        return isOwner(uid) && hasAccount() && contact.status == 'accepted'
+          && (contact.from == uid || contact.to == uid);
+      }
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create, update: if ownContact()
+        && request.resource.data.keys().hasOnly(['muted','archived','updatedAt'])
+        && request.resource.data.muted is bool
+        && request.resource.data.archived is bool
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(uid);
+    }
+
+    // Catálogo privado de álbuns. Ainda não autoriza nenhum upload de mídia.
+    function acceptedPair(a,b) {
+      return (exists(/databases/$(database)/documents/requests/$(a + ':' + b)) && get(/databases/$(database)/documents/requests/$(a + ':' + b)).data.status == 'accepted')
+        || (exists(/databases/$(database)/documents/requests/$(b + ':' + a)) && get(/databases/$(database)/documents/requests/$(b + ':' + a)).data.status == 'accepted');
+    }
+    function hasAlbumGrant(albumId,owner) {
+      let grant = get(/databases/$(database)/documents/albumShares/$(owner + ':' + albumId + ':' + request.auth.uid)).data;
+      return grant.owner == owner && grant.albumId == albumId
+        && grant.viewer == request.auth.uid && grant.expiresAt > request.time
+        && notBlocked(owner,request.auth.uid) && unrestricted(owner);
+    }
+    match /albums/{albumId} {
+      function validAlbum(d) {
+        return d.keys().hasOnly(['owner','title','archived','createdAt','updatedAt'])
+          && d.owner == request.auth.uid
+          && d.title is string && d.title.size() > 0 && d.title.size() <= 60
+          && d.archived is bool && d.createdAt is timestamp && d.updatedAt == request.time;
+      }
+      allow get: if hasAccount() && (resource.data.owner == request.auth.uid
+        || (resource.data.archived == false && hasAlbumGrant(albumId,resource.data.owner)));
+      allow list: if hasAccount() && resource.data.owner == request.auth.uid && request.query.limit <= 100;
+      allow create: if hasAccount() && validAlbum(request.resource.data)
+        && request.resource.data.createdAt == request.time && request.resource.data.archived == false;
+      allow update: if hasAccount() && resource.data.owner == request.auth.uid
+        && validAlbum(request.resource.data)
+        && resource.data.archived == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','archived','updatedAt']);
+      allow delete: if false;
+    }
+    match /albumShares/{shareId} {
+      function validShare(d) {
+        let album = get(/databases/$(database)/documents/albums/$(d.albumId)).data;
+        return hasAccount() && d.keys().hasOnly(['owner','albumId','viewer','expiresAt','createdAt'])
+          && d.owner == request.auth.uid && d.albumId is string && d.viewer is string
+          && d.viewer != d.owner && shareId == d.owner + ':' + d.albumId + ':' + d.viewer
+          && album.owner == d.owner && album.archived == false
+          && targetVisible(d.viewer) && notBlocked(d.owner,d.viewer) && acceptedPair(d.owner,d.viewer)
+          && d.createdAt == request.time && d.expiresAt is timestamp
+          && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(30,'d');
+      }
+      allow get: if hasAccount() && (resource.data.owner == request.auth.uid || resource.data.viewer == request.auth.uid);
+      allow list: if hasAccount() && (resource.data.owner == request.auth.uid || resource.data.viewer == request.auth.uid)
+        && request.query.limit <= 100;
+      allow create: if validShare(request.resource.data);
+      allow update: if resource.data.owner == request.auth.uid && validShare(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt','createdAt']);
+      allow delete: if hasAccount() && resource.data.owner == request.auth.uid;
+    }
+
+    // V3: registro de aparelhos e pré-chaves exclusivamente pelo backend autenticado.
+    // Nenhum cliente, nem mesmo o titular da conta, pode escrever ou consumir diretamente.
+    match /chatV3Accounts/{uid}/{document=**} {
+      allow read, write: if false;
+    }
+    match /chatV3Challenges/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Wake-up marker contains no message ID, sender or ciphertext.
+    match /chatV3Wake/{uid} {
+      allow get: if hasAccount() && isOwner(uid);
+      allow list, write: if false;
+    }
+    match /chatV3Limits/{document=**} {
+      allow read, write: if false;
+    }
+    match /chatV3Media/{document=**} { allow read, write: if false; }
+
+    match /chatV3PushTokens/{document=**} { allow read, write: if false; }
+    match /chatV3PushAccounts/{document=**} { allow read, write: if false; }
+    match /chatV3PushJobs/{document=**} { allow read, write: if false; }
+    match /users/{uid}/notificationReads/{eventId} {
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create, update: if isOwner(uid) && hasAccount()
+        && request.resource.data.keys().hasOnly(['readAt']) && request.resource.data.readAt == request.time
+        && eventId.size() <= 250;
+      allow delete: if isOwner(uid);
+    }
+    match /presence/{uid} {
+      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true
+        && notBlocked(uid,request.auth.uid) && acceptedPair(uid,request.auth.uid)
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
+      allow list: if false;
+      allow create, update: if isOwner(uid) && hasAccount() && request.resource.data.keys().hasOnly(['visible','activeAt'])
+        && request.resource.data.visible is bool && request.resource.data.activeAt == request.time
+        && (request.resource.data.visible == false || get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
+      allow delete: if isOwner(uid);
+    }
+    match /chatV3P2P/{document=**} { allow read, write: if false; }
+    match /users/{uid}/activity/{eventId} {
+      allow get: if isOwner(uid) && hasAccount();
+      allow list: if isOwner(uid) && hasAccount() && request.query.limit <= 100;
+      allow write: if false;
+    }
+    match /users/{uid}/notificationPrefs/{id} {
+      allow get: if isOwner(uid) && id == 'state';
+      allow list: if false;
+      allow create, update: if isOwner(uid) && hasAccount() && id == 'state'
+        && request.resource.data.keys().hasOnly(['readThrough']) && request.resource.data.readThrough == request.time;
+      allow delete: if isOwner(uid);
+    }
+    match /chatV3Calls/{document=**} { allow read, write: if false; }
+    match /chatV3CallSlots/{document=**} { allow read, write: if false; }
+    match /chatV3CallInvites/{uid} {
+      allow get: if hasAccount() && isOwner(uid);
+      allow list, write: if false;
+    }
+    match /accountRestrictions/{uid} { allow get: if isOwner(uid); allow list, write: if false; }
+    match /moderationReviews/{document=**} { allow read, write: if false; }
+    match /moderationAudit/{document=**} { allow read, write: if false; }
+    match /privacyRequests/{uid} { allow get: if isOwner(uid); allow list, write: if false; }
   }
 }

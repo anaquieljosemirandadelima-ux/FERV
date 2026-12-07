@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
+import {useReducedMotion} from '@/lib/useReducedMotion';
 import { C, F } from '@/theme';
 import { Icon, type IconName } from './Icon';
 
@@ -25,20 +26,21 @@ type Props = {
 };
 
 export function TabBar({ activeRoute, onSelect, badges = {} }: Props) {
-  const insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsets(),reduced=useReducedMotion();
   const [w, setW] = useState(0);
   const index = Math.max(0, TABS.findIndex((t) => t.route === activeRoute));
   const x = useRef(new Animated.Value(0)).current;
-  const slot = w / TABS.length;
+  const slot = w / TABS.length,pillWidth=Math.min(PILL_W,Math.max(0,slot-4));
 
   useEffect(() => {
     if (!slot) return;
-    Animated.spring(x, { toValue: index * slot + (slot - PILL_W) / 2, useNativeDriver: false, speed: 18, bounciness: 7 }).start();
-  }, [index, slot, x]);
+    const next=index*slot+(slot-pillWidth)/2;if(reduced){x.stopAnimation();x.setValue(next);return;}
+    Animated.spring(x, { toValue: next, useNativeDriver: false, speed: 18, bounciness: 7 }).start();
+  }, [index, slot, x,pillWidth,reduced]);
 
   return (
     <View style={[st.wrap, { bottom: 22 + insets.bottom }]} accessibilityRole="tablist" onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-      {slot > 0 && <Animated.View pointerEvents="none" style={[st.pill, { transform: [{ translateX: x }] }]} />}
+      {slot > 0 && <Animated.View pointerEvents="none" style={[st.pill, { width:pillWidth,transform: [{ translateX: x }] }]} />}
       {TABS.map((t) => {
         const on = t.route === activeRoute;
         const n = badges[t.route] ?? 0;

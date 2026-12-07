@@ -1,0 +1,7 @@
+# Etapa 05 — Chat de texto e criptografia
+- Chat de contatos aceitos, histórico em páginas, mensagens em tempo real, confirmação de envio ao servidor, arquivo e preferência de silêncio.
+- NaCl box (X25519/XSalsa20-Poly1305) com nonce aleatório de 24 bytes e contexto autenticado no conteúdo. Identidade confirmada por comparação de código fora do app; chave pública imutável no Firestore.
+- Android/iOS: SecureStore. Web: IndexedDB com CryptoKey AES-GCM não extraível em origem HTTPS; não usa localStorage para chaves. Isso não protege contra scripts maliciosos na mesma origem; proteger contra XSS é obrigatório.
+- Recuperação: código privado FERV2, exibido por ação explícita. Restaura a identidade original em outro aparelho ou navegador, após confronto com a chave pública cadastrada. O código é a chave privada e não é enviado ao servidor. Sem cópia nem aparelho original, não há recuperação. A restauração exige verificar contatos novamente.
+- Limitações: uma identidade por conta, mesmo segredo nos dispositivos restaurados; sem revogação por dispositivo, rotação ou forward secrecy. Não equivale a Signal/Double Ratchet. Auditoria criptográfica independente ainda necessária. Firebase vê metadados. Não garante entrega/leitura física; mídia, push e chamadas em etapas seguintes.
+- Testes automatizados não substituem build e teste em Android real, teste em navegadores HTTPS ou auditoria. Não publicar sem fechar as pendências de segurança.

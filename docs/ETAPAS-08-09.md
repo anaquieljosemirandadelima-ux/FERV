@@ -1,0 +1,33 @@
+# FERV — Fases 08 e 09
+## Chamadas
+Áudio e vídeo 1:1 via WebRTC DTLS-SRTP com SDP assinado pelo aparelho Ed25519 previamente verificado, vinculado a chamada, participantes, aparelhos e modalidade. Convite particular, aceite/recusa, uma chamada por conta, expiração de 60 s sem aceite, renovação de sessão, limite de 30 min, mute, câmera, tela de chamada e encerramento com liberação dos tracks. Permissões solicitadas apenas após consentimento; chamadas só em primeiro plano. FCM genérico e central de atividade avisam convite, mas não há toque/atendimento nativo de chamada com aplicativo fechado. Sem TURN contratado: IP pode ser revelado ao contato; NAT/firewall podem impedir conexão; nenhuma garantia de conexão universal. Não grava mídia. SDP contém dados de sinalização acessíveis ao servidor; a assinatura autentica fingerprints, não equivale à auditoria independente de todo o protocolo.
+## Segurança, design e administração
+Mantidos os tokens branco, amarelo e preto, cabeçalho compacto e navegação de seis abas; largura do indicador ajustada a telas menores, botões com altura mínima e suporte à preferência de reduzir movimento. Proteção de captura nativa nas rotas sensíveis; não protege de câmera externa, sistemas comprometidos ou captura no navegador. Moderação por claim fervModerator conferida no token e no cadastro Admin atual, reautenticação recente para decisão, auditoria append-only via servidor; sem acesso a conteúdo cifrado. Suspensão oculta perfil, remove descoberta/presença e bloqueia emissão de desafios, chat, mídias, P2P, chamadas e push. Reativação mantém perfil oculto. Central de privacidade e solicitação de exclusão explícita, que restringe conta. O processamento definitivo de exclusão ainda requer procedimento de remoção de dados e credenciais adequadas; não confundir solicitação pendente com exclusão.
+## Liberação
+As funções dependem do servidor HTTPS V3, das regras publicadas e da credencial de execução Firebase Admin ainda ausente. Gate permanece desativado. A verificação de restrição no cliente também fica sob gate para não inutilizar o APK anterior enquanto regras novas não foram publicadas. Nenhum serviço pago contratado. CI, testes de mídia WebRTC no Chromium com dispositivos simulados e emulador Firestore não substituem duas instalações Android, chamadas em redes distintas, FCM real, revisão criptográfica independente, nem auditoria visual física. Moderadores devem ser designados por operador autorizado no Firebase Admin; não existe promoção pelo app.
+
+## Processamento de exclusão
+Worker explícito, desligado por padrão via FERV_ACCOUNT_DELETION_ENABLED. Aceita somente solicitação própria autenticada recentemente e confirmada por EXCLUIR; checkpoint e lease impedem processamento simultâneo normal. Remove relações e conteúdo de transporte relacionado, documentos próprios e subcoleções, tokens, sinalizações, catálogos e Auth ao final; falha não marca concluído e é retomável. Índices de collection group precisam estar implantados. Exige permissão de exclusão de usuário no Firebase Authentication e leitura/escrita/exclusão Firestore. Registros de denúncia, auditoria, restrição residual, solicitações de privacidade, bloqueios de terceiros e cópias locais/externas podem permanecer; a política de retenção e limpeza local ainda precisam de aprovação e validação. Não ativar o worker contra dados reais antes de revisão, backup autorizado e testes com contas sintéticas. Não houve exclusão em produção.
+
+## Limpeza local confirmada (fase 09)
+Após confirmação do servidor, o aplicativo registra um marcador persistente por UID, executa reset oficial do banco V3 SQLCipher/SQLite criptografado com troca de chave, fecha o banco vazio, remove a identidade V2 conhecida e preferências locais específicas. Se a limpeza falhar (por exemplo, outra aba mantém o banco aberto), o marcador permanece, o chat da conta não reabre e a inicialização permite retomar. Não apagar o histórico no logout comum. A rotina não limpa dados de outras contas, cópias exportadas, caches antigos não catalogados ou pins V2 legados sem inventário. A confirmação remota e a gravação do marcador local não formam uma transação única; a tela de restrição de exclusão permite repetir a limpeza quando necessário. A exclusão de todas as cópias em outros aparelhos não é garantida. Testar nos dispositivos físicos antes de liberar.
+
+## Revisão adicional da fase 09
+Novos pins têm namespace inequívoco, índice registrado antes da escrita, limpeza localizada e bloqueio durante exclusão confirmada. Pins V2 antigos não são promovidos silenciosamente e podem permanecer se não identificáveis com segurança. A UI permite retomar limpeza de conta suspensa com pedido de exclusão confirmado. Remover mídia órfã não reduz quota de arquivos não relacionados.
+
+## Auditoria de dependências
+A resolução validada no run 47845547739 obteve zero avisos npm audit --omit=dev, 91 testes de aplicação, TypeScript e exportação Web aprovados. As versões resolvidas foram incorporadas ao lockfile. Nova CI sobre o commit integrado é necessária. Isso não substitui auditoria criptográfica, testes físicos nem configuração administrativa real. Retenção jurídica e dados legados não identificáveis permanecem explicitamente pendentes.
+
+## Revisão de segurança do servidor (fase 09, dez/2026)
+- Moderador não decide denúncia feita por ele mesmo; restrição do moderador é rechecada dentro da transação de escrita (corrida com suspensão simultânea).
+- HTTP: token inválido, expirado ou revogado retorna 401 (antes 400); falha do limitador retorna 503 sem detalhes.
+- Inicialização: gate, projeto e credencial validados antes de carregar o Firebase Admin; credencial de outro projeto é recusada; timeouts de requisição/cabeçalho limitados.
+- Retenção: jobs de push com mais de 48 h removidos.
+- Backend com `package-lock.json` versionado e `npm ci` nos workflows; auditoria runtime e completa: 0 avisos.
+- Novo teste `tests/chat-v3/http.smoke.cjs`; workflows também rodam em pull request.
+Pendências externas inalteradas: credencial Admin de execução, relay HTTPS, Vercel, assinatura, testes físicos, revisão criptográfica independente e aprovação da política.
+
+## Pendências conhecidas (revisão automática do PR #2, P2)
+- Envelopes de contato bloqueado continuam contando na cota de 200 envelopes do aparelho; `ackEnvelope` exige contato autorizado. Corrigir com descarte autenticado ou limpeza no bloqueio, com teste no emulador.
+- Uploads de álbum de aparelho revogado ficam na cota de 12 MiB da conta; remoção exige o aparelho original. Corrigir com limpeza na revogação.
+- Corrigidos no PR #2: envelopes de aparelho revogado agora são descartados no recebimento; tela de recuperação avisa que o código cobre só as conversas antigas.

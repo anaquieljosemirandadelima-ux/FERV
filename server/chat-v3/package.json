@@ -1,0 +1,15 @@
+{
+  "name": "ferv-chat-v3-server",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node start.cjs"
+  },
+  "dependencies": {
+    "firebase-admin": "14.5.1",
+    "geofire-common": "6.0.0"
+  }
+}

@@ -24,7 +24,12 @@
       "predictiveBackGestureEnabled": false,
       "package": "com.fervo.app",
       "googleServicesFile": "./config/firebase/android/google-services.json",
-      "versionCode": 4
+      "versionCode": 4,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -39,6 +44,34 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "Usamos sua localização aproximada para mostrar pessoas perto de você. Os outros veem só a distância aproximada."
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permita escolher fotos e vídeos para enviar no FERV.",
+          "cameraPermission": "Permita usar a câmera para enviar fotos no FERV.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Permita gravar mensagens de voz no FERV."
+        }
+      ],
+      "expo-video",
+      [
+        "expo-notifications",
+        {
+          "color": "#E8BA00"
         }
       ]
     ],

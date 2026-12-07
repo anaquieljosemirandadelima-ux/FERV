@@ -1,0 +1,47 @@
+name: FERV - resolver dependencias de criptografia
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['.github/workflows/chat-dependencies.yml']
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Resolve SDK-matched cryptography dependencies
+        run: |
+          cp package-lock.json "$RUNNER_TEMP/original-lock.json"
+          node - <<'JS'
+          const fs=require('fs');
+          const p=require('./package.json');
+          const versions=require('expo/bundledNativeModules.json');
+          for(const name of ['expo-sqlite','expo-image-picker','expo-document-picker','expo-file-system','expo-audio','expo-video','expo-sharing','expo-notifications','expo-screen-capture']){
+            if(!versions[name])throw new Error('SDK dependency version unavailable: '+name);
+            p.dependencies[name]=versions[name];
+          }
+          p.dependencies['@open-e2ee/signal-protocol-sdk']='15.0.0';
+          p.dependencies.idb='8.0.3';
+          p.dependencies['react-native-webrtc']='155.0.2';
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          JS
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node - <<'JS'
+          const before=require(process.env.RUNNER_TEMP+'/original-lock.json');
+          const after=require('./package-lock.json');
+          console.log('FERV_LOCK_ROOT '+JSON.stringify({name:after.name,version:after.version,lockfileVersion:after.lockfileVersion,requires:after.requires}));
+          for(const [path,value] of Object.entries(after.packages)){
+            if(JSON.stringify(before.packages[path])!==JSON.stringify(value))console.log('FERV_LOCK_CHANGE '+JSON.stringify([path,value]));
+          }
+          for(const path of Object.keys(before.packages))if(!(path in after.packages))console.log('FERV_LOCK_CHANGE '+JSON.stringify([path,null]));
+          console.log('FERV_LOCK_END');
+          JS

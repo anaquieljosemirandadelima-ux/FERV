@@ -1,0 +1,30 @@
+import {createContext,useContext,useEffect,useState,type ReactNode} from 'react';
+import {useRouter} from 'expo-router';
+import {AppState} from 'react-native';
+import {useAuth} from './AuthProvider';
+import {usePrivateList,useRelations} from '@/components/SocialUI';
+import {interactionEvents} from '@/lib/interactions';
+import {markRead,watchReadEvents,watchReadThrough,markAllRead,presenceEnabled,updatePresence,watchActivity,type Activity} from '@/lib/notificationState';
+import {pushEnabled,refreshPush,listenPushRefresh,listenNotificationTap} from '@/lib/pushNative';
+type Ctx={unread:number;events:Activity[];loading:boolean;error:string|null;isRead:(event:Activity)=>boolean;mark:(keys:string[])=>Promise<void>;markAll:()=>Promise<void>;retry:()=>void};
+const Context=createContext<Ctx>({unread:0,events:[],loading:true,error:null,isRead:()=>false,mark:async()=>{},markAll:async()=>{},retry:()=>{}});
+export const useNotificationState=()=>useContext(Context);
+export function NotificationProvider({children}:{children:ReactNode}){
+ const {user,profile,status}=useAuth(),uid=status==='ready'?(user?.uid??''):'',router=useRouter();
+ const likes=useRelations('likes',uid),requests=useRelations('requests',uid),blocks=usePrivateList('blocks',uid);
+ const [reads,setReads]=useState<string[]>([]),[ready,setReady]=useState(false),[activity,setActivity]=useState<Activity[]>([]),[through,setThrough]=useState(0),[error,setError]=useState<string|null>(null),[rev,retry]=useState(0);
+ useEffect(()=>{setThrough(0);if(!uid)return;return watchReadThrough(uid,setThrough,e=>setError(e.message));},[uid,rev]);
+ useEffect(()=>{setActivity([]);if(!uid)return;return watchActivity(uid,setActivity,e=>{setActivity([]);setError(e.message);});},[uid,rev]);
+ useEffect(()=>{if(!uid)return;return listenNotificationTap(()=>router.push('/(tabs)/notificacoes'));},[uid,router]);
+ useEffect(()=>{setReady(false);setReads([]);if(!uid)return;return watchReadEvents(uid,v=>{setReads(v);setReady(true);},e=>{setReady(false);setError(e.message);});},[uid,rev]);
+ useEffect(()=>{if(!uid)return;let live=true;
+ const tick=()=>{if(AppState.currentState!=='active')return;void presenceEnabled(uid).then(on=>{if(live&&on&&profile?.visible)return updatePresence(uid,true);}).catch(()=>{});};
+ const refresh=()=>{void pushEnabled(uid).then(on=>{if(live&&on)return refreshPush(uid);}).catch(()=>{});};
+ tick();refresh();const timer=setInterval(tick,120000),stop=listenPushRefresh(uid,()=>{});
+ const sub=AppState.addEventListener('change',s=>{if(s==='active'){tick();refresh();}else void updatePresence(uid,false).catch(()=>{});});
+ return()=>{live=false;clearInterval(timer);stop();sub.remove();};},[uid,profile?.visible]);
+ const visible=blocks.loading||blocks.error?[]:activity.filter(a=>!blocks.ids.includes(a.other));
+ const rows:Activity[]=blocks.loading||blocks.error?[]:[...new Map([...interactionEvents(uid,likes.received,requests.received,requests.sent,blocks.ids),...visible].map(x=>[x.key,x])).values()].sort((a,b)=>b.time-a.time);
+ const isRead=(e:Activity)=>reads.includes(e.key)||(through>0&&e.time<=through);
+ return <Context.Provider value={{events:rows,loading:!ready||likes.loading||requests.loading||blocks.loading,error:error||likes.error||requests.error||blocks.error,unread:ready?rows.filter(x=>!isRead(x)).length:0,isRead,mark:keys=>markRead(uid,keys),markAll:()=>markAllRead(uid),retry:()=>{setError(null);likes.retry();requests.retry();blocks.retry();retry(v=>v+1);}}}>{children}</Context.Provider>;
+}

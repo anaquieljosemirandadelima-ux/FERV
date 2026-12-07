@@ -1,0 +1,279 @@
+import {createSignalProtocolClient,ProtocolAddress,type Ciphertext,type PreKeyBundle,type SignalProtocolLocalStore} from '@open-e2ee/signal-protocol-sdk';
+import {createCompositeIdentityV1,generateEcSignedPreKey,generateEcOneTimePreKeys,generateKyberLastResortPreKey,generateKemOneTimePreKeys} from '@open-e2ee/signal-protocol-sdk/keys';
+import {type createChatV3Transport,canonical,type Json,type RemoteDevice} from './chatV3Transport';
+import {hex} from './chatCrypto';
+import {callProofText,verifyCallProof,type CallContext,type CallState,type CallMode} from './callProtocol';
+import {MEDIA_CHUNK,MEDIA_MAX,sealMedia,openMedia,mediaDigest,encode64,decode64,cleanName,mediaMime,validPointer,type MediaPointer} from './mediaCrypto';
+import {bytesToBase64} from '@open-e2ee/signal-protocol-sdk/encoding';
+const address=(id:string)=>ProtocolAddress.create('ferv-'+id,1);
+const prefix=(requestId:string)=>'ferv.v3.message.'+encodeURIComponent(requestId)+'.';
+const key=(requestId:string,from:string,id:string)=>prefix(requestId)+from+'.'+id;
+const pinKey=(uid:string,id:string)=>'ferv.v3.pin.'+uid+'.'+id;
+const sameIdentity=(a:unknown,b:unknown)=>canonical(a as Json)===canonical(b as Json);
+const MAX_TEXT=2000,ROTATION=2*86400000;
+type Copy={targetDevice:string;ciphertext:Ciphertext;sent:boolean};
+export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'received';copies?:Copy[];targetDevices?:string[];error?:string;media?:MediaPointer};
+type Resolve={deviceId:string|null;registered:boolean;revoked:boolean};
+type Incoming={senderUid:string;senderDevice:string;senderProtocolDevice:number;requestId:string;messageId:string;ciphertext:string;createdAt:number};
+export type Store=SignalProtocolLocalStore & {close():Promise<void>};
+export type RuntimeEnvironment={hash:(s:string)=>Promise<string>;random:(n:number)=>Promise<Uint8Array>;assertSession:()=>void};
+type Client=Awaited<ReturnType<typeof createSignalProtocolClient>>;
+type Transport=ReturnType<typeof createChatV3Transport>;
+function publicSigned(k:{keyId:number;publicKey:string;signature:string}){return {keyId:k.keyId,publicKey:k.publicKey,signature:k.signature};}
+export class ChatV3Runtime{
+ private client:Client|null=null;
+ private actor:string|null=null;
+ private queue:Promise<unknown>=Promise.resolve();
+ private closed=false;
+ constructor(private readonly uid:string,private readonly storage:Store,private readonly transport:Transport,private readonly env:RuntimeEnvironment){}
+ get publicKey(){return this.transport.publicKey;}
+ get deviceId(){return this.actor;}
+ private exclusive<T>(fn:()=>Promise<T>):Promise<T>{
+  const next=this.queue.then(()=>{if(this.closed)throw new Error('Chat fechado.');this.env.assertSession();return fn();});
+  this.queue=next.catch(()=>{});return next;
+ }
+ private call<T>(operation:string,payload:{[key:string]:Json}){
+  if(!this.actor)throw new Error('Ative este aparelho primeiro.');
+  return this.transport.call<T>(operation,this.actor,payload);
+ }
+ resolve(){return this.exclusive(()=>this.resolveInternal());}
+ private async resolveInternal(){
+  const resolved=await this.transport.call<Resolve>('resolveDevice',null,{signingPublicKey:this.publicKey});
+  if(resolved.revoked)throw new Error('Este aparelho foi revogado.');
+  if(resolved.deviceId){
+   if(this.actor&&this.actor!==resolved.deviceId)throw new Error('Identidade do aparelho mudou.');
+   this.actor=resolved.deviceId;
+   if(!this.client)this.client=await createSignalProtocolClient({identity:{userId:address(this.actor).userId,deviceId:1},adapters:{storage:this.storage},logger:{}});
+  }
+  return resolved;
+ }
+ enroll(){return this.exclusive(async()=>{
+  const current=await this.resolveInternal();if(current.deviceId)return current;
+  if(current.registered)throw new Error('Vincule este aparelho em vez de criar outra identidade.');
+  await this.transport.enroll();return this.resolveInternal();
+ });}
+ requestLink(){return this.exclusive(()=>this.transport.call('requestLink',null,{signingPublicKey:this.publicKey}));}
+ listLinks(){return this.exclusive(()=>this.call<{links:{signingPublicKey:string;expiresAt:number}[]}>('listLinks',{}));}
+ approveLink(signingPublicKey:string){return this.exclusive(()=>this.call('approveLink',{signingPublicKey}));}
+ listOwnDevices(){return this.exclusive(()=>this.call<{devices:RemoteDevice[]}>('listOwnDevices',{}));}
+ revoke(target:string){return this.exclusive(()=>this.call('revoke',{target}));}
+ peerDevices(peer:string,requestId:string){return this.exclusive(()=>this.peerDevicesInternal(peer,requestId));}
+ private async peerDevicesInternal(peer:string,requestId:string){return (await this.call<{devices:RemoteDevice[]}>('listPeerDevices',{targetUid:peer,requestId})).devices;}
+ async safetyCode(peer:string,remote:RemoteDevice,requestId:string){
+  if(!remote.identity||!this.actor)throw new Error('Chave do contato indisponível.');
+  const own=await this.storage.getIdentityKey();if(!own)throw new Error('Chave local indisponível.');
+  const pair=[canonical([this.uid,this.actor,createCompositeIdentityV1(own)] as unknown as Json),canonical([peer,remote.deviceId,remote.identity] as unknown as Json)].sort();
+  return (await this.env.hash(canonical(['FERV-V3-safety',requestId,...pair]))).slice(0,32).match(/.{4}/g)!.join(' ');
+ }
+ async verified(peer:string,remote:RemoteDevice){
+  if(!remote.identity)return false;const stored=await this.storage.getMetadata(pinKey(peer,remote.deviceId));
+  if(stored&&!sameIdentity(JSON.parse(stored),remote.identity))throw new Error('Chave do contato mudou. Envio bloqueado.');
+  if(!stored)return false;
+  const sdk=await this.storage.getContactIdentity(address(remote.deviceId));
+  return sdk?.trustState==='VERIFIED'&&sameIdentity(sdk.identity,remote.identity);
+ }
+ verify(peer:string,remote:RemoteDevice){return this.exclusive(async()=>{
+  if(!remote.identity)throw new Error('Contato sem identidade.');
+  await this.verified(peer,remote);
+  const addr=address(remote.deviceId),identity=remote.identity as PreKeyBundle['identity'];
+  const prior=await this.storage.getContactIdentity(addr);
+  if(prior&&!sameIdentity(prior.identity,identity))throw new Error('Identidade criptográfica do contato mudou.');
+  await this.storage.saveContactIdentity(addr,identity);
+  await this.storage.verifyContactIdentity(addr,identity);
+  await this.storage.setMetadata(pinKey(peer,remote.deviceId),JSON.stringify(remote.identity));
+ });}
+ async checkCallPeer(c:CallState,peer:string,requestId:string,remote:RemoteDevice){
+  if(c.requestId!==requestId||!remote.identity||!await this.verified(peer,remote))throw Error('Contato não verificado.');
+  const caller=c.caller===this.uid&&c.callerDevice===this.actor&&c.callee===peer&&c.calleeDevice===remote.deviceId;
+  const callee=c.callee===this.uid&&c.calleeDevice===this.actor&&c.caller===peer&&c.callerDevice===remote.deviceId;
+  if(!caller&&!callee)throw Error('Chamada de outro aparelho.');
+  if(callee&&c.offer)verifyCallProof(c,'offer',c.offer,c.offerProof,remote.identity.ed25519PublicKey);
+  if(caller&&c.answer)verifyCallProof(c,'answer',c.answer,c.answerProof!,remote.identity.ed25519PublicKey);
+ }
+ startCall(requestId:string,peer:string,remote:RemoteDevice,mode:CallMode,offer:string){return this.exclusive(async()=>{
+  if(!this.actor||!await this.verified(peer,remote))throw Error('Verifique o aparelho do contato.');
+  const c:CallContext={callId:hex(await this.env.random(16)),requestId,caller:this.uid,callerDevice:this.actor,callee:peer,calleeDevice:remote.deviceId,mode};
+  const proof=this.transport.signDevice(callProofText(c,'offer',offer));
+  return this.call<CallState>('callStart',{callId:c.callId,requestId,targetUid:peer,targetDevice:remote.deviceId,mode,offer,proof});
+ });}
+ pollCall(callId:string){return this.exclusive(()=>this.call<CallState>('callPoll',{callId}));}
+ acceptCall(c:CallState,peer:string,requestId:string,remote:RemoteDevice,answer:string){return this.exclusive(async()=>{
+  await this.checkCallPeer(c,peer,requestId,remote);if(c.callee!==this.uid||c.state!=='ringing')throw Error('Chamada indisponível.');
+  const proof=this.transport.signDevice(callProofText(c,'answer',answer));
+  return this.call<CallState>('callAccept',{callId:c.callId,answer,proof});
+ });}
+ endCall(callId:string,decline=false){return this.exclusive(()=>this.call<CallState>(decline?'callDecline':'callEnd',{callId}));}
+ maintain(){return this.exclusive(async()=>{
+  const status=await this.call<{version:number;remaining:number;rotatedAt:number}>('bundleStatus',{});
+  if(status.remaining>=3&&Date.now()-status.rotatedAt<ROTATION)return;
+  const identity=await this.storage.getIdentityKey();if(!identity)throw new Error('Identidade não encontrada.');
+  // Stable monotonic range. Never reuse prekeys when retrying a publication.
+  const next=Number(await this.storage.getMetadata('ferv.v3.keyCounter')??'1000')+100;
+  if(!Number.isSafeInteger(next)||next>2147483500)throw new Error('Limite de rotação de chaves.');
+  await this.storage.setMetadata('ferv.v3.keyCounter',String(next));
+  const signed=await generateEcSignedPreKey(identity,next),ec=await generateEcOneTimePreKeys(10,next+1);
+  const kemLast=await generateKyberLastResortPreKey(identity,next+20),kem=await generateKemOneTimePreKeys(identity,10,next+21);
+  await this.storage.storeEcSignedPreKey(signed);await this.storage.storeEcOneTimePreKeys(ec);
+  await this.storage.storeKyberPreKey(kemLast);await this.storage.storeKemOneTimePreKeys(kem);
+  const bundles=ec.map((e,i)=>({registrationId:identity.registrationId,deviceId:1,identity:createCompositeIdentityV1(identity),ecSignedPreKey:publicSigned(signed),ecOneTimePreKey:{keyId:e.keyId,publicKey:e.publicKey},kemOneTimePreKey:publicSigned(kem[i])}));
+  await this.call('publishBundle',{version:status.version+1,bundles:bundles as unknown as Json});
+ });}
+ private requireClient(){if(!this.client||!this.actor)throw new Error('Aparelho não ativado.');return this.client;}
+ private async save(m:LocalChatMessage){await this.storage.setMetadata(key(m.requestId,m.from,m.id),JSON.stringify(m));}
+ private async get(requestId:string,from:string,id:string){const raw=await this.storage.getMetadata(key(requestId,from,id));return raw?JSON.parse(raw) as LocalChatMessage:null;}
+ history(requestId:string){return this.exclusive(async()=>{
+  if(!this.storage.listMetadataKeys)throw new Error('Armazenamento de histórico indisponível.');
+  const result:LocalChatMessage[]=[];let after:string|undefined;
+  for(;;){const names=await this.storage.listMetadataKeys({prefix:prefix(requestId),...(after?{after}:{}),limit:100});
+   for(const name of names){const raw=await this.storage.getMetadata(name);if(raw){const row=JSON.parse(raw) as LocalChatMessage;if(row.requestId===requestId)result.push(row);}}
+   if(names.length<100)break;after=names[names.length-1];
+  }
+  return result.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
+ });}
+ send(requestId:string,peer:string,text:string){return this.exclusive(()=>this.sendInternal(requestId,peer,text));}
+ private async sendInternal(requestId:string,peer:string,text:string,media?:MediaPointer,expectedDevice?:string){
+  const client=this.requireClient(),body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
+  const devices=await this.peerDevicesInternal(peer,requestId);
+  if(!devices.length||devices.some(d=>!d.identity))throw new Error('O contato ainda não ativou todos os aparelhos.');
+  if(expectedDevice&&(devices.length!==1||devices[0].deviceId!==expectedDevice))throw new Error('Aparelhos mudaram; transferência direta cancelada.');
+  for(const d of devices)if(!await this.verified(peer,d))throw new Error('Verifique todos os aparelhos do contato.');
+  const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:devices.map(d=>d.deviceId),...(media?{media}:{})};
+  // Persist the draft before advancing any ratchet. Ciphertext is persisted
+  // before network send; retry uses exactly the same ciphertext and ID.
+  await this.save(row);
+  try{await this.prepareCopies(row,devices,client);await this.deliver(row);}
+  catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
+  return row;
+ }
+ private async uploadMedia(requestId:string|null,peer:string|null,devices:RemoteDevice[],file:{data:Uint8Array;name:string;mime:string},albumId:string|null){
+  if(file.data.length>MEDIA_MAX||!file.data.length)throw new Error('Limite de arquivo: 2 MB.');
+  const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
+  const data=sealMedia(file.data,secret,nonce);
+  const media:MediaPointer={v:1,owner:this.uid,mediaId,name:cleanName(file.name),mime:mediaMime(file.mime),bytes:file.data.length,key:hex(secret),digest:mediaDigest(data),albumId};secret.fill(0);
+  await this.call('mediaBegin',{mediaId,requestId,targetUid:peer,targetDevices:devices.map(d=>d.deviceId),bytes:data.length,digest:media.digest,albumId});
+  try{for(let i=0;i<Math.ceil(data.length/MEDIA_CHUNK);i++)await this.call('mediaPut',{mediaId,index:i,chunk:encode64(data.slice(i*MEDIA_CHUNK,(i+1)*MEDIA_CHUNK))});await this.call('mediaCommit',{mediaId});}
+  catch(e){await this.call('mediaRemove',{mediaId}).catch(()=>{});throw e;}
+  return media;
+ }
+ sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){return this.exclusive(async()=>{
+  const devices=await this.peerDevicesInternal(peer,requestId);
+  if(!devices.length||devices.some(d=>!d.identity))throw new Error('Contato indisponível.');
+  for(const d of devices)if(!await this.verified(peer,d))throw new Error('Verifique os aparelhos do contato.');
+  const media=await this.uploadMedia(requestId,peer,devices,file,albumId);
+  return this.sendInternal(requestId,peer,media.name,media);
+ });}
+ albumUpload(albumId:string,file:{data:Uint8Array;name:string;mime:string}){return this.exclusive(async()=>{
+  const m=await this.uploadMedia(null,null,[],file,albumId);
+  await this.storage.setMetadata('ferv.v3.album.'+albumId+'.'+m.mediaId,JSON.stringify(m));return m;
+ });}
+ albumItems(albumId:string){return this.exclusive(async()=>{
+  const prefix='ferv.v3.album.'+albumId+'.',items:MediaPointer[]=[];
+  if(!this.storage.listMetadataKeys)throw new Error('Catálogo local indisponível.');
+  let after:string|undefined;
+  for(;;){const keys=await this.storage.listMetadataKeys({prefix,limit:100,...(after?{after}:{})});for(const k of keys){const raw=await this.storage.getMetadata(k);if(raw){const p=JSON.parse(raw);if(validPointer(p)&&p.albumId===albumId)items.push(p);}}if(keys.length<100)break;after=keys[keys.length-1];}
+  return items;
+ });}
+ directMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string}){return this.exclusive(async()=>{
+  const devices=await this.peerDevicesInternal(peer,requestId);
+  if(devices.length!==1||!await this.verified(peer,devices[0]))throw new Error('P2P exige exatamente um aparelho ativo e verificado do contato.');
+  const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
+  const data=sealMedia(file.data,secret,nonce,true);
+  const media:MediaPointer={v:1,owner:this.uid,mediaId,name:cleanName(file.name),mime:mediaMime(file.mime),bytes:file.data.length,key:hex(secret),digest:mediaDigest(data),albumId:null,transport:'p2p'};
+  secret.fill(0);
+  await this.saveDirect(media,data);
+  const row=await this.sendInternal(requestId,peer,media.name,media,devices[0].deviceId);return row;
+ });}
+ private async saveDirect(media:MediaPointer,data:Uint8Array){
+  if(data.length!==media.bytes+40||mediaDigest(data)!==media.digest)throw Error('Transferência direta incompleta.');
+  openMedia(data,media); // authenticate before persistence
+  const root='ferv.v3.direct.'+media.owner+'.'+media.mediaId+'.';
+  for(let i=0;i<Math.ceil(data.length/MEDIA_CHUNK);i++)await this.storage.setMetadata(root+i,encode64(data.slice(i*MEDIA_CHUNK,(i+1)*MEDIA_CHUNK)));
+  await this.storage.setMetadata(root+'ready',String(data.length));
+ }
+ directData(media:MediaPointer){return this.exclusive(()=>this.directDataInternal(media));}
+ private async directDataInternal(media:MediaPointer){
+  if(!validPointer(media)||media.transport!=='p2p')throw Error('Mídia direta inválida.');
+  const root='ferv.v3.direct.'+media.owner+'.'+media.mediaId+'.',length=Number(await this.storage.getMetadata(root+'ready'));
+  if(length!==media.bytes+40)throw Error('Arquivo ainda não recebido. Inicie a transferência direta.');
+  const data=new Uint8Array(length);for(let i=0;i<Math.ceil(length/MEDIA_CHUNK);i++){const c=await this.storage.getMetadata(root+i);if(!c)throw Error('Arquivo incompleto.');const b=decode64(c);if(b.length!==Math.min(MEDIA_CHUNK,length-i*MEDIA_CHUNK))throw Error('Arquivo incompleto.');data.set(b,i*MEDIA_CHUNK);}
+  if(mediaDigest(data)!==media.digest)throw Error('Arquivo adulterado.');return data;
+ }
+ persistDirect(media:MediaPointer,data:Uint8Array){return this.exclusive(()=>this.saveDirect(media,data));}
+ removeDirectLocal(media:MediaPointer){return this.exclusive(async()=>{if(!validPointer(media)||media.transport!=='p2p')throw Error('Arquivo inválido.');const root='ferv.v3.direct.'+media.owner+'.'+media.mediaId+'.';await this.storage.deleteMetadata(root+'ready');for(let i=0;i<Math.ceil((media.bytes+40)/MEDIA_CHUNK);i++)await this.storage.deleteMetadata(root+i);});}
+ p2pOffer(requestId:string,peer:string,media:MediaPointer,offer:string){return this.exclusive(async()=>{
+  if(media.owner!==this.uid||media.transport!=='p2p')throw Error('Transferência inválida.');
+  const ds=await this.peerDevicesInternal(peer,requestId);if(ds.length!==1||!await this.verified(peer,ds[0]))throw Error('Contato indisponível para P2P.');
+  await this.call('p2pOffer',{mediaId:media.mediaId,requestId,targetUid:peer,targetDevice:ds[0].deviceId,offer});return ds[0].deviceId;
+ });}
+ p2pRead(media:MediaPointer){return this.exclusive(()=>this.call<{offer:string;answer:string|null;expiresAt:number;requestId:string;sourceDevice:string;targetDevice:string}>('p2pRead',{owner:media.owner,mediaId:media.mediaId}));}
+ p2pAnswer(media:MediaPointer,answer:string){return this.exclusive(()=>this.call('p2pAnswer',{owner:media.owner,mediaId:media.mediaId,answer}));}
+ p2pClose(media:MediaPointer){return this.exclusive(()=>this.call('p2pClose',{owner:media.owner,mediaId:media.mediaId}));}
+ downloadMedia(media:MediaPointer){return this.exclusive(async()=>{
+  if(media.transport==='p2p')return openMedia(await this.directDataInternal(media),media);
+  if(!validPointer(media))throw new Error('Arquivo inválido.');
+  const info=await this.call<{bytes:number;chunks:number;digest:string}>('mediaInfo',{owner:media.owner,mediaId:media.mediaId});
+  if(info.bytes!==media.bytes+40||info.digest!==media.digest||info.chunks!==Math.ceil(info.bytes/MEDIA_CHUNK))throw new Error('Arquivo incompleto.');
+  const data=new Uint8Array(info.bytes);for(let i=0;i<info.chunks;i++){const r=await this.call<{chunk:string}>('mediaGet',{owner:media.owner,mediaId:media.mediaId,index:i});const b=decode64(r.chunk);if(b.length!==Math.min(MEDIA_CHUNK,info.bytes-i*MEDIA_CHUNK))throw new Error('Arquivo incompleto.');data.set(b,i*MEDIA_CHUNK);}
+  if(mediaDigest(data)!==media.digest)throw new Error('Arquivo adulterado.');return openMedia(data,media);
+ });}
+ removeMedia(media:MediaPointer){return this.exclusive(async()=>{if(media.owner!==this.uid)throw new Error('Arquivo não pertence a esta conta.');if(media.transport==='p2p')throw new Error('Cópia direta já recebida não pode ser removida remotamente.');await this.call('mediaRemove',{mediaId:media.mediaId});if(media.albumId)await this.storage.deleteMetadata('ferv.v3.album.'+media.albumId+'.'+media.mediaId);});}
+ private async prepareCopies(row:LocalChatMessage,devices:RemoteDevice[],client:Client){
+  if(!row.targetDevices||devices.length!==row.targetDevices.length||devices.some(d=>!row.targetDevices!.includes(d.deviceId)))throw new Error('Aparelhos mudaram. Confira os códigos antes de enviar uma nova mensagem.');
+  for(const remote of devices){
+   if(row.copies!.some(c=>c.targetDevice===remote.deviceId))continue;
+   if(!await this.verified(row.to,remote))throw new Error('Contato não verificado.');
+   const addr=address(remote.deviceId);
+   if(!await client.hasSession(addr)){
+    const {bundle}=await this.call<{bundle:PreKeyBundle}>('claimBundle',{targetUid:row.to,targetDevice:remote.deviceId,requestId:row.requestId});
+    if(!sameIdentity(bundle.identity,remote.identity)||bundle.deviceId!==1)throw new Error('Identidade do bundle não confere.');
+    await client.establishSession(addr,bundle);
+   }
+   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id:row.id,requestId:row.requestId,from:this.uid,to:row.to,fromDevice:this.actor,toDevice:remote.deviceId,text:row.text,...(row.media?{media:row.media}:{})}));
+   row.copies!.push({targetDevice:remote.deviceId,ciphertext,sent:false});await this.save(row);
+  }
+ }
+ retry(requestId:string,id:string){return this.exclusive(async()=>{
+  const row=await this.get(requestId,this.uid,id);if(!row||row.from!==this.uid||row.status!=='pending')throw new Error('Mensagem não está pendente.');
+  try{await this.prepareCopies(row,await this.peerDevicesInternal(row.to,requestId),this.requireClient());await this.deliver(row);}
+  catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
+  return row;
+ });}
+ private async deliver(row:LocalChatMessage){
+  const active=await this.peerDevicesInternal(row.to,row.requestId);
+  // No silent partial fanout, no sending to newly unverified or revoked devices.
+  if(!row.copies?.length||active.length!==row.copies.length||active.some(d=>!row.copies!.some(c=>c.targetDevice===d.deviceId)))throw new Error('Aparelhos mudaram ou envio interrompido. Reenvie como nova mensagem após conferir os aparelhos.');
+  for(const d of active)if(!await this.verified(row.to,d))throw new Error('Contato não verificado.');
+  for(const copy of row.copies){
+   if(copy.sent)continue;
+   await this.call('sendEnvelope',{targetUid:row.to,targetDevice:copy.targetDevice,requestId:row.requestId,messageId:row.id,ciphertext:copy.ciphertext});
+   copy.sent=true;await this.save(row);
+  }
+  row.status='sent';delete row.copies;delete row.error;delete row.targetDevices;await this.save(row);
+ }
+ receive(requestId:string,peer:string){return this.exclusive(async()=>{
+  const client=this.requireClient();
+  const {items}=await this.call<{items:{messageId:string}[]}>('listInbox',{requestId});
+  // Device list is read after the inbox: every listed envelope came from a device registered before it was sent.
+  const devices=await this.peerDevicesInternal(peer,requestId);
+  for(const item of items){
+   const prior=await this.get(requestId,peer,item.messageId);
+   if(prior?.from===peer&&prior.requestId===requestId){await client.completeReceive(item.messageId);await this.call('ackEnvelope',{messageId:item.messageId});continue;}
+   const e=await this.call<Incoming>('readEnvelope',{messageId:item.messageId});
+   if(e.senderUid!==peer||e.requestId!==requestId||e.senderProtocolDevice!==1)throw new Error('Origem da mensagem inválida.');
+   const remote=devices.find(d=>d.deviceId===e.senderDevice);
+   // Revoked device: the envelope can never be processed. Drop it so it does not block the 100-item window or the inbox quota.
+   if(!remote){await this.call('ackEnvelope',{messageId:e.messageId});continue;}
+   if(!await this.verified(peer,remote))continue;
+   const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:bytesToBase64(Uint8Array.from(e.ciphertext,c=>c.charCodeAt(0))),timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
+   if(outcome.kind!=='processed')throw new Error('Mensagem não processada: '+outcome.kind+('reason' in outcome?' ('+outcome.reason+')':''));
+   const payload=JSON.parse(outcome.plaintext);
+   if(payload.v!==3||payload.id!==e.messageId||payload.requestId!==requestId||payload.from!==peer||payload.to!==this.uid||payload.fromDevice!==e.senderDevice||payload.toDevice!==this.actor||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>MAX_TEXT||(payload.media!==undefined&&(!validPointer(payload.media)||payload.media.owner!==peer)))throw new Error('Contexto autenticado inválido.');
+   // SDK keeps decrypted receive work atomically with the ratchet until
+   // completeReceive. History must persist before acknowledgement.
+   await this.save({id:e.messageId,requestId,from:peer,to:this.uid,text:payload.text,createdAt:e.createdAt,status:'received',...(payload.media?{media:payload.media}:{})});
+   if(payload.media?.albumId)await this.storage.setMetadata('ferv.v3.album.'+payload.media.albumId+'.'+payload.media.mediaId,JSON.stringify(payload.media));
+   await client.completeReceive(outcome.messageId);await this.call('ackEnvelope',{messageId:e.messageId});
+  }
+ });}
+ async close(){if(this.closed)return;this.closed=true;await this.queue.catch(()=>{});try{await this.client?.stop();}finally{await this.storage.close();}}
+}

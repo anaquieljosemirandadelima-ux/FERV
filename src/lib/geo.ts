@@ -2,8 +2,8 @@ import { distanceBetween, geohashForLocation, geohashQueryBounds } from 'geofire
 
 // Preparado para a etapa 3 (pessoas por perto).
 // Regra: ninguém recebe a coordenada exata de outra pessoa.
-// Guardamos no perfil público só o centro de uma célula de geohash com 6 caracteres (~1,2 km × 0,6 km).
-export const PUBLIC_PRECISION = 6;
+// Guardamos no perfil público só o centro de uma célula de geohash com 5 caracteres (~4,9 km × 4,9 km no equador).
+export const PUBLIC_PRECISION = 5;
 const BASE32 = '0123456789bcdefghjkmnpqrstuvwxyz';
 
 export type LatLng = [number, number];
@@ -44,7 +44,5 @@ export function distanceKm(a: LatLng, b: LatLng) {
 
 /** Texto mostrado no card. Arredonda para não revelar a posição exata por triangulação fina. */
 export function distanceLabel(km: number): string {
-  if (km < 1) return 'menos de 1 km';
-  if (km < 10) return `${Math.round(km)} km`;
-  return `${Math.round(km / 5) * 5} km`;
+  return km < 5 ? 'Até 5 km' : 'Cerca de '+Math.ceil(km/5)*5+' km';
 }
