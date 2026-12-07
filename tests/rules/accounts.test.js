@@ -330,3 +330,15 @@ test('notificações lidas são particulares; mídia cifrada e tokens são exclu
   await assertFails(getDoc(doc(a,...p)));await assertFails(setDoc(doc(a,...p),{bad:true}));
  }
 });
+
+test('marcar todas as notificações é privado e eventos de atividade não aceitam escrita do cliente',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const state=db=>doc(db,'users','ana','notificationPrefs','state'),event=db=>doc(db,'users','ana','activity','event');
+ await assertSucceeds(setDoc(state(a),{readThrough:serverTimestamp()}));
+ await assertFails(getDoc(state(b)));await assertFails(setDoc(state(b),{readThrough:serverTimestamp()}));
+ await assertFails(setDoc(event(a),{actor:'bia',kind:'message',createdAt:1}));
+ await env.withSecurityRulesDisabled(ctx=>setDoc(event(ctx.firestore()),{actor:'bia',kind:'message',createdAt:1}));
+ await assertSucceeds(getDoc(event(a)));await assertFails(getDoc(event(b)));
+ await assertFails(getDoc(doc(a,'chatV3P2P','ana','sessions','x')));
+});

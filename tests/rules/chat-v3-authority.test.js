@@ -27,7 +27,8 @@ beforeEach(async()=>{
   result=await runTransaction(d,tx=>fn({
    get:async path=>{const s=await tx.get(doc(d,path));return s.exists()?s.data():null;},
    create:(path,value)=>tx.set(doc(d,path),value),
-   set:(path,value)=>tx.set(doc(d,path),value)
+   set:(path,value)=>tx.set(doc(d,path),value),
+   delete:path=>tx.delete(doc(d,path))
   }));
  });return result;
  }}});
@@ -86,4 +87,31 @@ test('vinculação entre aparelhos com prova própria, aprovação e resolução
  await perform('alice','revoke',id,{target:deviceId},a);
  expect(await perform('alice','resolveDevice',null,payload,b)).toEqual({deviceId:null,registered:true,revoked:true});
  await expect(perform('alice','requestLink',null,payload,b)).rejects.toThrow(/already registered/);
+});
+
+test('mídia em blocos usa transações reais; acesso expirado, bloqueado e remoção',async()=>{
+ const a=identity(),b=identity(),aid=await first('alice',a),bid=await first('bob',b),mediaId='a'.repeat(32),raw=Buffer.alloc(50,7),chunk=raw.toString('base64');
+ const begin={mediaId,requestId:'alice:bob',targetUid:'bob',targetDevices:[bid],bytes:raw.length,digest:'b'.repeat(64),albumId:null};
+ await perform('alice','mediaBegin',aid,begin,a);
+ await expect(perform('bob','mediaInfo',bid,{owner:'alice',mediaId},b)).rejects.toThrow(/incomplete/);
+ await expect(perform('alice','mediaCommit',aid,{mediaId},a)).rejects.toThrow(/incomplete/);
+ await perform('alice','mediaPut',aid,{mediaId,index:0,chunk},a);
+ await perform('alice','mediaPut',aid,{mediaId,index:0,chunk},a);
+ await expect(perform('alice','mediaPut',aid,{mediaId,index:0,chunk:Buffer.alloc(50,8).toString('base64')},a)).rejects.toThrow(/collision/);
+ await perform('alice','mediaCommit',aid,{mediaId},a);
+ expect((await perform('bob','mediaGet',bid,{owner:'alice',mediaId,index:0},b)).chunk).toBe(chunk);
+ await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore(),'users','bob','blocks','alice'),{createdAt:clock}));
+ await expect(perform('bob','mediaGet',bid,{owner:'alice',mediaId,index:0},b)).rejects.toThrow(/blocked/);
+ await perform('alice','mediaRemove',aid,{mediaId},a);
+ await expect(perform('alice','mediaInfo',aid,{owner:'alice',mediaId},a)).rejects.toThrow(/unavailable/);
+});
+test('sinalização P2P só aceita resposta do aparelho destinatário e expira',async()=>{
+ const a=identity(),b=identity(),aid=await first('alice',a),bid=await first('bob',b),mediaId='c'.repeat(32);
+ const offer={mediaId,requestId:'alice:bob',targetUid:'bob',targetDevice:bid,offer:'v=0\r\no=offer'};
+ await perform('alice','p2pOffer',aid,offer,a);
+ await expect(perform('alice','p2pAnswer',aid,{owner:'alice',mediaId,answer:'v=0\r\no=answer'},a)).rejects.toThrow(/denied/);
+ await perform('bob','p2pAnswer',bid,{owner:'alice',mediaId,answer:'v=0\r\no=answer'},b);
+ expect((await perform('alice','p2pRead',aid,{owner:'alice',mediaId},a)).answer).toContain('answer');
+ clock+=181000;
+ await expect(perform('bob','p2pRead',bid,{owner:'alice',mediaId},b)).rejects.toThrow(/unavailable/);
 });
