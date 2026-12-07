@@ -1,0 +1,78 @@
+name: FERV - verificar acesso Firebase
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/firebase-access.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 632f9a6230ba68e66587012e7d6a3b0598287151
+          persist-credentials: false
+      - name: Check dedicated service account
+        env:
+          FERV_FIREBASE_RULES_CREDENTIALS: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          raw = os.environ.get('FERV_FIREBASE_RULES_CREDENTIALS')
+          if not raw:
+              raise SystemExit('Missing repository secret FERV_FIREBASE_RULES_CREDENTIALS')
+          c = json.loads(raw)
+          if c.get('type') != 'service_account' or c.get('project_id') != 'fervo-c7b72' or c.get('client_email') != 'ferv-deploy@fervo-c7b72.iam.gserviceaccount.com' or not c.get('private_key'):
+              raise SystemExit('Unexpected service account or project')
+          print('Dedicated project credential format verified.')
+          PY
+      - name: Install Google authentication library
+        run: python3 -m venv "$RUNNER_TEMP/ferv-auth" && "$RUNNER_TEMP/ferv-auth/bin/pip" install --disable-pip-version-check google-auth requests
+      - name: Verify access to rules releases (read only)
+        env:
+          FERV_FIREBASE_RULES_CREDENTIALS: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
+        run: |
+          "$RUNNER_TEMP/ferv-auth/bin/python" - <<'PY'
+          import json, os
+          from google.oauth2 import service_account
+          from google.auth.transport.requests import AuthorizedSession
+          credentials = service_account.Credentials.from_service_account_info(
+              json.loads(os.environ['FERV_FIREBASE_RULES_CREDENTIALS']),
+              scopes=['https://www.googleapis.com/auth/cloud-platform'])
+          response = AuthorizedSession(credentials).get(
+              'https://firebaserules.googleapis.com/v1/projects/fervo-c7b72/releases',
+              params={'pageSize':10}, timeout=30)
+          if not response.ok:
+              raise SystemExit('Firebase Rules API returned HTTP ' + str(response.status_code))
+          print('Firebase Rules API access verified.')
+          releases = response.json().get('releases', [])
+          print('Returned releases:', len(releases))
+          target = next((r for r in releases if r.get('name') == 'projects/fervo-c7b72/releases/cloud.firestore'), None)
+          if not target:
+              raise SystemExit('Default Firestore release not found; production untouched')
+          session = AuthorizedSession(credentials)
+          response = session.get('https://firebaserules.googleapis.com/v1/' + target['rulesetName'], timeout=30)
+          response.raise_for_status()
+          import pathlib, hashlib
+          files = response.json()['source']['files']
+          pathlib.Path('rules-backup').mkdir(exist_ok=True)
+          pathlib.Path('rules-backup/release.json').write_text(json.dumps(target, indent=2))
+          pathlib.Path('rules-backup/active-ruleset.json').write_text(json.dumps(response.json(), indent=2))
+          print('Existing ruleset:', target['rulesetName'])
+          for f in files:
+              print('Active file:', f['name'], 'sha256:', hashlib.sha256(f['content'].encode()).hexdigest())
+          candidate = pathlib.Path('firestore.rules').read_text()
+          print('Candidate rules sha256:', hashlib.sha256(candidate.encode()).hexdigest())
+          print('Production rules unchanged.')
+          PY
+      - name: Save previous rules for rollback
+        uses: actions/upload-artifact@v4
+        with:
+          name: FERV-rules-backup
+          path: rules-backup/
+          retention-days: 7
+          if-no-files-found: error
+
