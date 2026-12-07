@@ -24,22 +24,26 @@ function pushService({auth,db,messaging,now=Date.now}){
  async function social(token,p){
   const {uid}=await auth.verifyIdToken(token,true);
   if(!p||!['like','request','accepted'].includes(p.kind)||typeof p.id!=='string'||! /^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}$/.test(p.id))throw Error('Invalid social event');
-  const source=db.doc((p.kind==='like'?'likes':'requests')+'/'+p.id),jobId=sha(p.kind+':'+p.id);
-  await db.runTransaction(async tx=>{
+  const source=db.doc((p.kind==='like'?'likes':'requests')+'/'+p.id);
+  const jobId=await db.runTransaction(async tx=>{
    const s=await tx.get(source),d=s.data();if(!d)throw Error('Event unavailable');
    const accepted=p.kind==='accepted',actor=accepted?d.to:d.from,target=accepted?d.from:d.to;
    if(actor!==uid||(p.kind==='request'&&d.status!=='pending')||(accepted&&d.status!=='accepted'))throw Error('Event unavailable');
+   const createdAt=(accepted?d.updatedAt:d.createdAt)?.toMillis?.();if(!Number.isSafeInteger(createdAt))throw Error('Invalid event time');
+   const eventKey=p.kind+':'+p.id+':'+createdAt,jobId=sha(eventKey);
    const a=await tx.get(db.doc('users/'+actor+'/blocks/'+target)),b=await tx.get(db.doc('users/'+target+'/blocks/'+actor)),j=db.doc('chatV3PushJobs/'+jobId),old=await tx.get(j);
-   if(a.exists||b.exists||old.exists)return;
-   tx.create(j,{target,actor,requestId:null,kind:p.kind,status:'pending',createdAt:now(),attempts:0});
-  });await dispatch(jobId);return {ok:true};
+   if(a.exists||b.exists)return null;if(old.exists)return jobId;
+   tx.create(j,{target,actor,requestId:accepted?p.id:null,kind:p.kind,status:'pending',createdAt:now(),attempts:0});
+   tx.create(db.doc('users/'+target+'/activity/'+eventKey),{actor,kind:p.kind,requestId:accepted?p.id:null,createdAt});return jobId;
+  });if(jobId)await dispatch(jobId);return {ok:true};
  }
  async function dispatch(id){
   if(!messaging)return;
   const ref=db.doc('chatV3PushJobs/'+id);
   const job=await db.runTransaction(async tx=>{
    const s=await tx.get(ref),d=s.data(),time=now();
-   if(!d||d.status==='sent'||d.status==='skipped'||d.createdAt+86400000<time||d.attempts>=3||(d.status==='sending'&&d.leaseUntil>time))return null;
+   if(!d||d.status==='sent'||d.status==='skipped'||(d.status==='sending'&&d.leaseUntil>time))return null;
+   if(d.createdAt+86400000<time||d.attempts>=3){tx.set(ref,{...d,status:'skipped'});return null;}
    const a=await tx.get(db.doc('users/'+d.actor+'/blocks/'+d.target)),b=await tx.get(db.doc('users/'+d.target+'/blocks/'+d.actor));
    const prefs=d.requestId?await tx.get(db.doc('users/'+d.target+'/conversationPreferences/'+d.requestId)):null;
    const account=await tx.get(db.doc('chatV3PushAccounts/'+d.target));
@@ -54,6 +58,7 @@ function pushService({auth,db,messaging,now=Date.now}){
    await ref.update({status:result.successCount>0?'sent':'pending'});
   }catch{await ref.update({status:'pending'});}
  }
- return {register,social,dispatch};
+ async function drain(){if(!messaging)return;const jobs=await db.collection('chatV3PushJobs').where('status','in',['pending','sending']).limit(20).get();for(const j of jobs.docs)await dispatch(j.id).catch(()=>{});}
+ return {register,social,dispatch,drain};
 }
 module.exports={pushService,sha};

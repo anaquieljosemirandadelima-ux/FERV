@@ -8,3 +8,5 @@ import {auth} from './firebase';
 export async function notifySocial(kind:'like'|'request'|'accepted',id:string){if(!chatV3Enabled||!chatV3Url.startsWith('https://')||!auth().currentUser)return;await fetch(chatV3Url.replace(/\/$/,'')+'/push/social',{method:'POST',headers:{Authorization:'Bearer '+await auth().currentUser!.getIdToken(),'Content-Type':'application/json'},body:JSON.stringify({kind,id}),redirect:'error'});}
 
 export const listenNotificationTap=(_tap:()=>void)=>()=>{};
+
+export const refreshPush=async(_uid:string)=>{};

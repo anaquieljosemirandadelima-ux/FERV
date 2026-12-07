@@ -13,8 +13,8 @@ export function acceptedContacts(uid:string,rows:Relation[]){
 }
 export function interactionEvents(uid:string,likes:Relation[],received:Relation[],sent:Relation[],blocked:readonly string[]){
  return [
- ...visibleRelations(uid,likes,blocked).map(r=>({key:'like:'+r.id,other:r.from,message:'Curtiu seu perfil',time:relationTime(r)})),
- ...visibleRelations(uid,received,blocked).filter(r=>r.status==='pending').map(r=>({key:'request:'+r.id,other:r.from,message:'Enviou uma solicitação de conversa',time:relationTime(r)})),
- ...visibleRelations(uid,sent,blocked).filter(r=>r.status==='accepted').map(r=>({key:'accepted:'+r.id,other:r.to,message:'Aceitou sua solicitação',time:requestTime(r)})),
+ ...visibleRelations(uid,likes,blocked).map(r=>({key:'like:'+r.id+':'+relationTime(r),other:r.from,message:'Curtiu seu perfil',time:relationTime(r)})),
+ ...visibleRelations(uid,received,blocked).filter(r=>r.status==='pending').map(r=>({key:'request:'+r.id+':'+relationTime(r),other:r.from,message:'Enviou uma solicitação de conversa',time:relationTime(r)})),
+ ...visibleRelations(uid,sent,blocked).filter(r=>r.status==='accepted').map(r=>({key:'accepted:'+r.id+':'+requestTime(r),other:r.to,message:'Aceitou sua solicitação',time:requestTime(r)})),
  ].sort((a,b)=>b.time-a.time||a.key.localeCompare(b.key));
 }

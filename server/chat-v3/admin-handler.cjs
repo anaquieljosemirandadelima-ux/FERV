@@ -17,6 +17,7 @@ function createAdminHandler({auth,db,messaging,enabled=false,allowedOrigins=[]})
    tx.set(ref,{windowStart,count:count+1});return true;
   });
  }
- return handler(service,{enabled,allowedOrigins,rateLimit,push:pushService({auth,db,messaging})});
+ const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push});
+ handle.drainPush=()=>push.drain();return handle;
 }
 module.exports={createAdminHandler};

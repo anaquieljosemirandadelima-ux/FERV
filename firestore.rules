@@ -297,5 +297,12 @@ service cloud.firestore {
       allow list: if isOwner(uid) && hasAccount() && request.query.limit <= 100;
       allow write: if false;
     }
+    match /users/{uid}/notificationPrefs/{id} {
+      allow get: if isOwner(uid) && id == 'state';
+      allow list: if false;
+      allow create, update: if isOwner(uid) && hasAccount() && id == 'state'
+        && request.resource.data.keys().hasOnly(['readThrough']) && request.resource.data.readThrough == request.time;
+      allow delete: if isOwner(uid);
+    }
   }
 }

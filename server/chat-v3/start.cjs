@@ -19,3 +19,7 @@ if(origins.some(x=>!x.startsWith('https://')||new URL(x).origin!==x))throw new E
 const handle=createAdminHandler({auth:getAuth(app),db:getFirestore(app),messaging:getMessaging(app),enabled,allowedOrigins:origins});
 const port=Number(process.env.PORT??8080);
 http.createServer(handle).listen(port,'0.0.0.0',()=>console.log('FERV chat service listening'));
+
+// Best-effort durable outbox retry while the approved Node host is running.
+// FCM itself delivers notification payloads while Android is backgrounded.
+let draining=false;setInterval(()=>{if(draining)return;draining=true;void handle.drainPush().catch(()=>{}).finally(()=>{draining=false;});},60000).unref();
