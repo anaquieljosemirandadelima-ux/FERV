@@ -32,7 +32,7 @@ jobs:
           for(const n of ['app','backend']){
            const d=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/'+n+'-audit.json','utf8'));
            console.log('FERV_AUDIT '+n+' '+JSON.stringify(d.metadata?.vulnerabilities??{error:'registry audit unavailable'}));
-           for(const [name,v] of Object.entries(d.vulnerabilities??{}))if(['high','critical'].includes(v.severity))console.log('FERV_AUDIT_FINDING '+n+' '+name+' '+v.severity);
+           for(const [name,v] of Object.entries(d.vulnerabilities??{}))console.log('FERV_AUDIT_FINDING '+n+' '+JSON.stringify({name,severity:v.severity,range:v.range,via:v.via,fixAvailable:v.fixAvailable}));
           }
           JS
           PARSE=$?
