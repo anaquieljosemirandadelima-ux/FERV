@@ -1,0 +1,4 @@
+# Transporte direto V3
+A autoridade aceita operações de publicação e consumo de bundles compostos reais do SDK, envio de envelopes dirigidos a aparelho, leitura e reconhecimento de entrega. Operações são assinadas com a chave Ed25519 do aparelho; exigem contato aceito, não bloqueado, e aparelho ativo. O conteúdo é opaco; nenhum campo de texto livre. Retentativa usa ID e hash de ciphertext. O teste isolado conecta o SDK ao transporte usando transações serializadas em memória.
+
+HTTP existe como adaptador desativado por padrão e exige limitador de requisições quando ativado. Não é um serviço implantado. Faltam listagem e sincronização de caixas e aparelhos, fanout, entrega em tempo real, persistência SQLCipher/IndexedDB do ratchet, UI, controle de sessão, migração e auditoria independente. Não conectar ao chat V2 como fallback silencioso. O teste em memória não valida o adaptador Firestore em produção. Não declarar a etapa completa.

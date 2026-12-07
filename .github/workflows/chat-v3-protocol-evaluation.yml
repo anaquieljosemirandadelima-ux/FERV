@@ -22,8 +22,9 @@ jobs:
       - name: Evaluate exact SDK version without changing app dependencies
         run: |
           mkdir -p "$RUNNER_TEMP/ferv-protocol"
-          cp tests/chat-v3/protocol-smoke.mjs "$RUNNER_TEMP/ferv-protocol/"
+          cp tests/chat-v3/*.mjs server/chat-v3/*.cjs "$RUNNER_TEMP/ferv-protocol/"
           cd "$RUNNER_TEMP/ferv-protocol"
           npm init -y >/dev/null
           npm install --save-exact --ignore-scripts --omit=optional --no-audit --no-fund --legacy-peer-deps @open-e2ee/signal-protocol-sdk@15.0.0
           node protocol-smoke.mjs
+          node relay-smoke.mjs
