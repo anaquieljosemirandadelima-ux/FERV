@@ -14,11 +14,14 @@ jobs:
       - name: Read-only IAM permission probe
         env:
           CREDENTIAL: ${{ secrets.FERV_FIREBASE_RULES_CREDENTIALS }}
+          RUNTIME_CREDENTIAL: ${{ secrets.FERV_CHAT_V3_SERVICE_ACCOUNT_JSON }}
         run: |
           node --input-type=module <<'JS'
           import {createSign} from 'node:crypto';
-          const c=JSON.parse(process.env.CREDENTIAL||'{}');
-          if(c.project_id!=='fervo-c7b72'||c.client_email!=='ferv-deploy@fervo-c7b72.iam.gserviceaccount.com'||!c.private_key)throw Error('Expected dedicated Firebase deployment credential unavailable');
+          const separate=process.env.RUNTIME_CREDENTIAL;
+          console.log('FERV_RUNTIME_SECRET '+(separate?'PRESENT':'MISSING'));
+          const c=JSON.parse(separate||process.env.CREDENTIAL||'{}');
+          if(c.project_id!=='fervo-c7b72'||(!separate&&c.client_email!=='ferv-deploy@fervo-c7b72.iam.gserviceaccount.com')||!c.client_email?.endsWith('@fervo-c7b72.iam.gserviceaccount.com')||!c.private_key)throw Error('Expected dedicated Firebase deployment credential unavailable');
           const encode=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
           const now=Math.floor(Date.now()/1000);
           const body=encode({alg:'RS256',typ:'JWT'})+'.'+encode({iss:c.client_email,scope:'https://www.googleapis.com/auth/cloud-platform',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+300});
@@ -32,6 +35,8 @@ jobs:
           if(!r.ok)throw Error('Cannot verify IAM permissions; no change made');
           const granted=new Set((await r.json()).permissions||[]);
           for(const p of permissions)console.log('FERV_PERMISSION '+p+' '+(granted.has(p)?'GRANTED':'MISSING'));
+          const runtime=permissions.filter(p=>!p.startsWith('firebaserules.'));
+          console.log('FERV_RUNTIME_READY '+(separate&&runtime.every(p=>granted.has(p))?'YES':'NO'));
           console.log('Read-only check complete. No production write, IAM modification, data read or FCM send.');
           JS
 
