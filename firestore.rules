@@ -246,5 +246,14 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expiresAt','createdAt']);
       allow delete: if hasAccount() && resource.data.owner == request.auth.uid;
     }
+
+    // V3: registro de aparelhos e pré-chaves exclusivamente pelo backend autenticado.
+    // Nenhum cliente, nem mesmo o titular da conta, pode escrever ou consumir diretamente.
+    match /chatV3Accounts/{uid}/{document=**} {
+      allow read, write: if false;
+    }
+    match /chatV3Challenges/{document=**} {
+      allow read, write: if false;
+    }
   }
 }

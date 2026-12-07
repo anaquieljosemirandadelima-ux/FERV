@@ -1,0 +1,151 @@
+'use strict';
+// Camada de autorização de aparelhos para futura integração de protocolo ratchet.
+// NÃO é um servidor HTTP, nem uma implementação de Double Ratchet.
+// Dependências injetadas: Firebase Admin Auth e Firestore (ou adaptador de teste).
+const {randomBytes,createHash,createPublicKey,verify}=require('node:crypto');
+const VERSION='ferv-chat-device-v3';
+const MAX_DEVICES=8, MAX_PREKEYS=20, CHALLENGE_MS=120000, RECENT_AUTH_MS=300000;
+const ID=/^[a-zA-Z0-9_-]{1,128}$/, DEVICE=/^[0-9a-f]{32}$/, KEY=/^[0-9a-f]{64}$/;
+function fail(message){throw new Error(message);}
+function check(condition,message){if(!condition)fail(message);}
+function exact(value,keys){
+ check(value&&typeof value==='object'&&!Array.isArray(value),'Invalid payload');
+ check(Object.keys(value).sort().join(',')===[...keys].sort().join(','),'Unexpected payload fields');
+}
+function canonical(value){
+ if(value===null||typeof value!=='object')return JSON.stringify(value);
+ if(Array.isArray(value))return '['+value.map(canonical).join(',')+']';
+ return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonical(value[k])).join(',')+'}';
+}
+function digest(value){return createHash('sha256').update(canonical(value)).digest('hex');}
+function publicKey(hex){
+ check(typeof hex==='string'&&KEY.test(hex),'Invalid public key');
+ return createPublicKey({key:Buffer.concat([Buffer.from('302a300506032b6570032100','hex'),Buffer.from(hex,'hex')]),format:'der',type:'spki'});
+}
+function proofText(challenge){
+ return Buffer.from(canonical([VERSION,challenge.uid,challenge.actor,challenge.operation,challenge.payloadHash,challenge.id,challenge.expiresAt]));
+}
+function verifyProof(challenge,key,signature){
+ check(typeof signature==='string'&&/^[0-9a-f]{128}$/.test(signature),'Invalid device proof');
+ check(verify(null,proofText(challenge),publicKey(key),Buffer.from(signature,'hex')),'Invalid device proof');
+}
+function validDevice(id){check(typeof id==='string'&&DEVICE.test(id),'Invalid device ID');}
+function validUid(uid){check(typeof uid==='string'&&ID.test(uid),'Invalid account ID');}
+function validate(operation,payload){
+ switch(operation){
+  case 'first':case 'link':
+   exact(payload,['signingPublicKey']);publicKey(payload.signingPublicKey);break;
+  case 'revoke':
+   exact(payload,['target']);validDevice(payload.target);break;
+  case 'rotate':
+   exact(payload,['version','signedPublicPrekey','oneTimePublicPrekeys']);
+   check(Number.isSafeInteger(payload.version)&&payload.version>=1,'Invalid version');
+   check(typeof payload.signedPublicPrekey==='string'&&KEY.test(payload.signedPublicPrekey),'Invalid public prekey');
+   check(Array.isArray(payload.oneTimePublicPrekeys)&&payload.oneTimePublicPrekeys.length>0&&payload.oneTimePublicPrekeys.length<=MAX_PREKEYS,'Invalid prekey count');
+   check(payload.oneTimePublicPrekeys.every(k=>typeof k==='string'&&KEY.test(k)),'Invalid public prekey');
+   check(new Set([payload.signedPublicPrekey,...payload.oneTimePublicPrekeys]).size===payload.oneTimePublicPrekeys.length+1,'Repeated public prekey');break;
+  case 'claim':
+   exact(payload,['targetUid','targetDevice','requestId']);validUid(payload.targetUid);validDevice(payload.targetDevice);
+   check(typeof payload.requestId==='string'&&/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(payload.requestId),'Invalid contact');break;
+  default:fail('Unsupported operation');
+ }
+}
+function authority({auth,store,now=Date.now}){
+ const account=uid=>'chatV3Accounts/'+uid;
+ const device=(uid,id)=>account(uid)+'/devices/'+id;
+ const challengePath=id=>'chatV3Challenges/'+id;
+ const prekey=(uid,id,key)=>device(uid,id)+'/usedPublicKeys/'+key;
+ async function user(token){
+  // checkRevoked=true. Nunca aceitar UID fornecido pelo corpo da requisição.
+  const claims=await auth.verifyIdToken(token,true);
+  validUid(claims.uid);
+  check(Number.isFinite(claims.auth_time),'Invalid authentication time');
+  return claims;
+ }
+ function recent(claims,time){
+  check(claims.auth_time*1000<=time+30000&&time-claims.auth_time*1000<=RECENT_AUTH_MS,'Recent Google authentication required');
+ }
+ async function issue(token,operation,actor,payload){
+  const claims=await user(token);validate(operation,payload);
+  const time=now();if(['first','link','revoke'].includes(operation))recent(claims,time);
+  if(operation==='first')check(actor===null,'First device must not have an actor');
+  else validDevice(actor);
+  const id=randomBytes(32).toString('hex'),challenge={id,uid:claims.uid,actor,operation,payloadHash:digest(payload),expiresAt:time+CHALLENGE_MS};
+  await store.atomic(async tx=>{const profile=await tx.get('users/'+claims.uid);check(profile,'Account not registered');tx.create(challengePath(id),challenge);});
+  return challenge;
+ }
+ async function execute(token,challengeId,payload,signature,newSignature){
+  const claims=await user(token),uid=claims.uid;
+  check(typeof challengeId==='string'&&/^[0-9a-f]{64}$/.test(challengeId),'Invalid challenge');
+  // IDs são gerados exclusivamente no servidor. Valor estável durante retries da transação.
+  const allocated=randomBytes(16).toString('hex');
+  return store.atomic(async tx=>{
+   const time=now(),ch=await tx.get(challengePath(challengeId));
+   check(ch&&ch.uid===uid&&ch.expiresAt>=time&&!ch.usedAt,'Expired, unknown or consumed challenge');
+   validate(ch.operation,payload);check(ch.payloadHash===digest(payload),'Challenge payload changed');
+   const accountState=await tx.get(account(uid));
+   const registered=await tx.get('users/'+uid);check(registered,'Account not registered');
+   if(['first','link','revoke'].includes(ch.operation))recent(claims,time);
+   let actor=null;
+   if(ch.operation==='first'){
+    check(!accountState&&ch.actor===null,'Account already provisioned');
+    verifyProof(ch,payload.signingPublicKey,signature);
+   }else{
+    check(accountState,'Account not provisioned');actor=await tx.get(device(uid,ch.actor));
+    check(actor&&actor.active===true,'Device revoked or unknown');verifyProof(ch,actor.signingPublicKey,signature);
+   }
+   let result;
+   if(ch.operation==='first'||ch.operation==='link'){
+    if(ch.operation==='link'){
+     check(accountState.activeCount<MAX_DEVICES,'Device limit reached');verifyProof(ch,payload.signingPublicKey,newSignature);
+     check(payload.signingPublicKey!==actor.signingPublicKey,'Linked device must have a distinct key');
+    }
+    const signingPath=account(uid)+'/signingKeys/'+payload.signingPublicKey;
+    check(!(await tx.get(signingPath)),'Device signing key already registered');
+    tx.create(signingPath,{deviceId:allocated});
+    tx.create(device(uid,allocated),{signingPublicKey:payload.signingPublicKey,active:true,version:0,createdAt:time});
+    tx.set(account(uid),{activeCount:(accountState?.activeCount??0)+1,revision:(accountState?.revision??0)+1});
+    result={deviceId:allocated};
+   }else if(ch.operation==='revoke'){
+    check(payload.target!==ch.actor,'Use another active device to revoke this device');
+    const target=await tx.get(device(uid,payload.target));check(target&&target.active===true,'Device revoked or unknown');
+    check(accountState.activeCount>1,'Cannot revoke the last active device');
+    tx.set(device(uid,payload.target),{signingPublicKey:target.signingPublicKey,active:false,version:target.version,createdAt:target.createdAt,revokedAt:time});
+    tx.set(account(uid),{activeCount:accountState.activeCount-1,revision:accountState.revision+1});
+    result={revoked:payload.target};
+   }else if(ch.operation==='rotate'){
+    check(payload.version===actor.version+1,'Stale key version');
+    const keys=[payload.signedPublicPrekey,...payload.oneTimePublicPrekeys];
+    for(const key of keys)check(!(await tx.get(prekey(uid,ch.actor,key))),'Public prekey already used');
+    for(const key of keys)tx.create(prekey(uid,ch.actor,key),{version:payload.version});
+    tx.set(device(uid,ch.actor),{...actor,version:payload.version,signedPublicPrekey:payload.signedPublicPrekey,oneTimePublicPrekeys:payload.oneTimePublicPrekeys,next:0,rotatedAt:time});
+    result={version:payload.version,remaining:payload.oneTimePublicPrekeys.length};
+   }else if(ch.operation==='claim'){
+    const target=payload.targetUid,targetDevice=payload.targetDevice;
+    check(target!==uid,'Use device linking for own devices');
+    const contact=await tx.get('requests/'+payload.requestId);
+    check(contact&&contact.status==='accepted'&&((contact.from===uid&&contact.to===target)||(contact.to===uid&&contact.from===target)),'Contact not accepted');
+    const blockA=await tx.get('users/'+uid+'/blocks/'+target),blockB=await tx.get('users/'+target+'/blocks/'+uid);
+    check(!blockA&&!blockB,'Contact blocked');
+    const remote=await tx.get(device(target,targetDevice));
+    check(remote&&remote.active===true&&remote.version>0,'Recipient device unavailable');
+    check(Number.isSafeInteger(remote.next)&&remote.next<remote.oneTimePublicPrekeys.length,'One-time prekeys exhausted');
+    const oneTimePublicPrekey=remote.oneTimePublicPrekeys[remote.next];
+    tx.set(device(target,targetDevice),{...remote,next:remote.next+1});
+    result={deviceId:targetDevice,version:remote.version,signedPublicPrekey:remote.signedPublicPrekey,oneTimePublicPrekey};
+   }
+   tx.set(challengePath(challengeId),{...ch,usedAt:time});
+   return result;
+  });
+ }
+ return {issue,execute};
+}
+// Produção: passar instância de Firestore Admin; não disponibilizar esse adaptador ao cliente.
+function adminStore(db){
+ return {atomic:fn=>db.runTransaction(tx=>fn({
+  get:async path=>{const s=await tx.get(db.doc(path));return s.exists?s.data():null;},
+  create:(path,value)=>tx.create(db.doc(path),value),
+  set:(path,value)=>tx.set(db.doc(path),value),
+ }))};
+}
+module.exports={authority,adminStore,proofText};

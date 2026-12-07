@@ -288,3 +288,18 @@ test('chave pública imutável, sem material privado e sem acesso de anônimo',a
  await assertSucceeds(setDoc(doc(a,'users','ana','blocks','bia'),{createdAt:serverTimestamp()}));
  await assertFails(getDoc(doc(b,'chatKeys','ana')));
 });
+
+test('registro V3, desafios e pré-chaves são exclusivos do backend, inclusive para titular',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ await env.withSecurityRulesDisabled(async c=>{
+  const db=c.firestore();
+  await setDoc(doc(db,'chatV3Accounts','ana'),{activeCount:1,revision:1});
+  await setDoc(doc(db,'chatV3Accounts','ana','devices','device1'),{active:true,version:1});
+  await setDoc(doc(db,'chatV3Challenges','nonce'),{uid:'ana'});
+ });
+ for(const db of [env.authenticatedContext('ana').firestore(),env.authenticatedContext('bia').firestore(),env.unauthenticatedContext().firestore()]){
+  for(const parts of [['chatV3Accounts','ana'],['chatV3Accounts','ana','devices','device1'],['chatV3Challenges','nonce']]){
+   const ref=doc(db,...parts);await assertFails(getDoc(ref));await assertFails(setDoc(ref,{active:true}));await assertFails(deleteDoc(ref));
+  }
+ }
+});
