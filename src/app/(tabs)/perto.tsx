@@ -1,49 +1,196 @@
-import {useEffect,useRef,useState} from 'react';
-import {Text,View,Platform} from 'react-native';
-import {useAuth} from '@/context/AuthProvider';
-import {useDiscovery} from '@/context/DiscoveryProvider';
-import {Chip,Field,GhostButton,Notice,PrimaryButton} from '@/components/ui';
-import {Empty,Feedback,PersonCard,SocialScreen,usePrivateList,useRelations} from '@/components/SocialUI';
-import {coarseDistance,RADII,findNearby,removeLike,sendRequest,sendLike,type Nearby} from '@/lib/social';
-import {DEFAULT_FILTERS,filterNearby,type NearbyFilters} from '@/lib/discovery';
-import {BODY_TYPES,LOOKING_FOR,STYLES} from '@/lib/profile';
-import {friendlyError} from '@/lib/errors';
-import {T} from '@/theme';
-import {PersonActions} from '@/components/PersonActions';
-export default function Perto(){
- const {user,profile}=useAuth(),uid=user?.uid??'';
- const discovery=useDiscovery(),{hash}=discovery;
- const [radius,setRadius]=useState<number>(25),[filters,setFilters]=useState<NearbyFilters>(DEFAULT_FILTERS),[showFilters,setShowFilters]=useState(false),[rows,setRows]=useState<Nearby[]>([]),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(false),[rev,refresh]=useState(0),[page,setPage]=useState(20);
- const likes=useRelations('likes',uid),requests=useRelations('requests',uid),favorites=usePrivateList('favorites',uid),blocks=usePrivateList('blocks',uid);
- const lock=useRef(false);
- useEffect(()=>{let active=true;setRows([]);setError(null);setPage(20);
- if(!uid||!hash||!profile?.visible){setLoading(false);return;}
- setLoading(true);void findNearby(uid,hash,radius).then(v=>{if(active)setRows(v);}).catch(e=>{if(active)setError(friendlyError(e));}).finally(()=>{if(active)setLoading(false);});
- return()=>{active=false;};
- },[uid,hash,radius,rev,discovery.revision,profile?.visible]);
- function change(p:Partial<NearbyFilters>){setFilters(f=>({...f,...p}));setPage(20);}
- async function act(fn:()=>Promise<void>){if(!uid||lock.current)return;lock.current=true;setError(null);try{await fn();}catch(e){setError(friendlyError(e));}finally{lock.current=false;}}
- const results=hash&&profile?.visible&&!blocks.loading&&!blocks.error?filterNearby(rows,filters,blocks.ids):[];
- const filtered=results.slice(0,page);
- return <SocialScreen title="Perto" icon="pin">
- <Notice>Ative para encontrar pessoas na sua região. O servidor usa a área aproximada para calcular faixas de distância; não enviamos coordenadas exatas nem exibimos a célula de outra pessoa. O GPS é atualizado automaticamente com o app aberto.</Notice>
- <PrimaryButton title={hash?'Atualizar localização':'Ativar descoberta'} loading={discovery.busy} disabled={!profile?.visible||discovery.loading||discovery.pendingHide} onPress={()=>void discovery.locate()}/>
- {discovery.pendingHide?<><Notice>A desativação ainda não foi confirmada pelo servidor. O GPS automático está interrompido.</Notice><GhostButton title="Concluir desativação" onPress={()=>void discovery.hide()}/></>:null}
- {discovery.error&&Platform.OS!=='web'?<GhostButton title="Configurações de localização" onPress={discovery.settings}/>:null}
- {hash?<><GhostButton title="Desativar descoberta" onPress={()=>void discovery.hide()}/><Field label="Buscar pelo nome" value={filters.name} onChangeText={name=>change({name})}/><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{RADII.map(km=><Chip key={km} label={km+' km'} on={radius===km} onPress={()=>setRadius(km)}/>)}<Chip label="Filtros" on={showFilters} onPress={()=>setShowFilters(v=>!v)}/></View>
- {showFilters?<View style={{gap:10}}>
- <Text style={T.label}>Faixa etária</Text><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{[[18,100],[18,25],[26,35],[36,45],[46,100]].map(([minAge,maxAge])=><Chip key={minAge+':'+maxAge} label={maxAge===100?(minAge===18?'Todas':'46+') :minAge+'–'+maxAge} on={filters.minAge===minAge&&filters.maxAge===maxAge} onPress={()=>change({minAge,maxAge})}/>)}</View>
- <Text style={T.label}>Procura</Text><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{LOOKING_FOR.map(v=><Chip key={v} label={v} on={filters.lookingFor===v} onPress={()=>change({lookingFor:filters.lookingFor===v?null:v})}/>)}</View>
- <Text style={T.label}>Porte físico</Text><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{BODY_TYPES.map(v=><Chip key={v} label={v} on={filters.body===v} onPress={()=>change({body:filters.body===v?null:v})}/>)}</View>
- <Text style={T.label}>Estilo</Text><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{STYLES.map(v=><Chip key={v} label={v} on={filters.style===v} onPress={()=>change({style:filters.style===v?null:v})}/>)}</View>
- <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}><Chip label="Com foto" on={filters.photoOnly} onPress={()=>change({photoOnly:!filters.photoOnly})}/><Chip label="Distância" on={filters.sort==='distance'} onPress={()=>change({sort:'distance'})}/><Chip label="Idade" on={filters.sort==='age'} onPress={()=>change({sort:'age'})}/></View>
- <GhostButton title="Limpar filtros" onPress={()=>{setFilters(DEFAULT_FILTERS);setRadius(25);setPage(20);}}/>
- </View>:null}
- <Text style={T.small}>{results.length} perfil(is) encontrado(s) nesta consulta • distância aproximada</Text></>:null}
- <Feedback loading={loading||discovery.loading||blocks.loading} error={discovery.error||error||likes.error||requests.error||favorites.error||blocks.error} retry={()=>{if(discovery.error)discovery.retry();else refresh(v=>v+1);}}/>
- {!hash&&!discovery.loading&&!discovery.error&&!discovery.pendingHide?<Empty icon="pin" text={profile?.visible?'Descoberta desativada':'Perfil oculto'} detail={profile?.visible?'Ative para encontrar pessoas reais na sua região.':'Ative a visibilidade do perfil para usar a descoberta.'}/>:null}
- {hash&&!loading&&!discovery.loading&&!error&&!blocks.loading&&!blocks.error&&!results.length?<Empty icon="users" text="Nenhum perfil encontrado" detail="Amplie o raio ou ajuste os filtros."/>:null}
- {filtered.map(({uid:id,profile,km})=>{const liked=likes.sent.some(x=>x.to===id);const req=requests.sent.find(x=>x.to===id)||requests.received.find(x=>x.from===id);return <PersonCard key={id} profile={profile} detail={coarseDistance(km)}><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}><Chip label={liked?'Curtido':'Curtir'} on={liked} onPress={()=>void act(()=>liked?removeLike(uid,id):sendLike(uid,id))}/>{req?<Text style={T.small}>{req.status==='pending'?(req.to===uid?'Solicitação recebida':'Solicitação enviada'):req.status==='accepted'?'Solicitação aceita':'Solicitação recusada'}</Text>:<Chip label="Solicitar conversa" on={false} onPress={()=>void act(()=>sendRequest(uid,id))}/>}</View><PersonActions uid={uid} other={id} favorite={favorites.ids.includes(id)} onBlocked={()=>setRows(old=>old.filter(x=>x.uid!==id))}/></PersonCard>;})}
- {results.length>page?<GhostButton title="Mostrar mais pessoas" onPress={()=>setPage(v=>v+20)}/>:null}
- </SocialScreen>;
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Platform, RefreshControl, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Image } from 'expo-image';
+import Svg, { Circle, Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { useAuth } from '@/context/AuthProvider';
+import { useDiscovery } from '@/context/DiscoveryProvider';
+import { usePrivateList, useRelations } from '@/components/SocialUI';
+import { Icon, type IconName } from '@/components/Icon';
+import { Enter } from '@/components/Motion';
+import { FiltersModal, DEFAULT_RADIUS } from '@/components/FiltersModal';
+import { PressScale, Screen } from '@/components/ui';
+import { TAB_BAR_SPACE } from '@/components/TabBar';
+import { coarseDistance, findNearby, removeLike, sendLike, type Nearby } from '@/lib/social';
+import { DEFAULT_FILTERS, filterNearby, type NearbyFilters } from '@/lib/discovery';
+import { rememberPerson } from '@/lib/personCache';
+import { friendlyError } from '@/lib/errors';
+import { C, F } from '@/theme';
+
+type ChipId = 'all' | 'fav' | 'liked';
+const CHIPS: { id: ChipId; label: string; icon?: IconName }[] = [
+  { id: 'all', label: 'Todos' },
+  { id: 'fav', label: 'Favoritos', icon: 'star' },
+  { id: 'liked', label: 'Curtidos', icon: 'heart' },
+];
+
+// "Pessoas por perto" igual ao protótipo: grade de fotos, chips e localização automática (sem botões de ativar/atualizar).
+export default function Perto() {
+  const { user, profile } = useAuth(), uid = user?.uid ?? '';
+  const router = useRouter();
+  const discovery = useDiscovery(), { hash } = discovery;
+  const [radius, setRadius] = useState<number>(DEFAULT_RADIUS), [filters, setFilters] = useState<NearbyFilters>(DEFAULT_FILTERS), [showFilters, setShowFilters] = useState(false);
+  const [rows, setRows] = useState<Nearby[]>([]), [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false), [rev, refresh] = useState(0), [chip, setChip] = useState<ChipId>('all');
+  const likes = useRelations('likes', uid), favorites = usePrivateList('favorites', uid), blocks = usePrivateList('blocks', uid);
+  const lock = useRef(false);
+  const { width } = useWindowDimensions();
+  const tileW = Math.floor((Math.min(width, 600) - 40 - 20) / 3);
+
+  useFocusEffect(useCallback(() => { discovery.autoStart(); }, [discovery.autoStart]));
+  useEffect(() => {
+    let active = true; setError(null);
+    if (!uid || !hash || !profile?.visible) { setRows([]); setLoading(false); return; }
+    setLoading(true);
+    void findNearby(uid, hash, radius).then((v) => { if (active) setRows(v); }).catch((e) => { if (active) setError(friendlyError(e)); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [uid, hash, radius, rev, discovery.revision, profile?.visible]);
+
+  async function toggleLike(other: string, liked: boolean) {
+    if (!uid || lock.current) return; lock.current = true; setError(null);
+    try { await (liked ? removeLike(uid, other) : sendLike(uid, other)); } catch (e) { setError(friendlyError(e)); } finally { lock.current = false; }
+  }
+
+  const all = hash && profile?.visible && !blocks.loading && !blocks.error ? filterNearby(rows, filters, blocks.ids) : [];
+  const likedIds = new Set(likes.sent.map((x) => x.to));
+  const people = all.filter((r) => chip === 'all' || (chip === 'fav' ? favorites.ids.includes(r.uid) : likedIds.has(r.uid)));
+  const busy = loading || discovery.loading || discovery.busy || blocks.loading;
+  const err = discovery.error || error || likes.error || favorites.error || blocks.error;
+  const subtitle = (discovery.place ?? 'Sua região') + ' · até ' + radius + ' km';
+
+  const header = (
+    <View>
+      <View style={st.header}>
+        <Enter kind="drop"><PinSolid /></Enter>
+        <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Enter kind="drop" delay={30}><Text style={st.title} accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit>Pessoas por perto</Text></Enter>
+          <Enter kind="drop" delay={60}>
+            <PressScale onPress={() => setShowFilters(true)} label="Mudar distância" style={st.sub}>
+              <Text style={st.subText} numberOfLines={1}>{hash ? subtitle : 'Localização desligada'}</Text>
+              <Icon name="chev" size={16} color={C.text2} stroke={2.4} />
+            </PressScale>
+          </Enter>
+        </View>
+        <Enter kind="drop" delay={90}>
+          <PressScale onPress={() => setShowFilters(true)} label="Filtros" style={st.filterBtn}><Icon name="filter" size={22} stroke={2.2} /></PressScale>
+        </Enter>
+      </View>
+      <FlatList horizontal data={CHIPS} keyExtractor={(c) => c.id} showsHorizontalScrollIndicator={false} contentContainerStyle={st.chips}
+        renderItem={({ item: c, index }) => {
+          const on = chip === c.id;
+          return (
+            <Enter kind="rise" delay={index * 30}>
+              <PressScale onPress={() => setChip(c.id)} label={c.label} style={[st.chip, on ? st.chipOn : null]}>
+                {c.icon ? <Icon name={c.icon} size={17} stroke={2} /> : null}
+                <Text style={[st.chipText, on ? { fontFamily: F.bold } : null]}>{c.label}</Text>
+              </PressScale>
+            </Enter>
+          );
+        }} />
+      {err ? <Text style={st.err} accessibilityLiveRegion="polite">{err}</Text> : null}
+    </View>
+  );
+
+  let empty: React.ReactNode = null;
+  if (!profile?.visible) empty = <EmptyState title="Seu perfil está oculto" text="Ative “Aparecer em Pessoas por perto” no seu perfil para ver e ser visto." cta="Abrir perfil" onPress={() => router.navigate('/(tabs)/perfil')} />;
+  else if (!hash && !discovery.loading) empty = discovery.pendingHide ? <ActivityIndicator color={C.ink} style={{ marginTop: 40 }} />
+    : <EmptyState title="Ative sua localização" text={'Sem ela, a aba Perto não mostra ninguém.\nOs outros veem só a sua distância aproximada.'} cta={discovery.busy ? 'Ativando…' : 'Ativar localização'} onPress={() => void discovery.locate()}
+      secondary={discovery.error && Platform.OS !== 'web' ? 'Abrir configurações' : undefined} onSecondary={discovery.settings} />;
+  else if (busy && !rows.length) empty = <ActivityIndicator color={C.ink} style={{ marginTop: 40 }} />;
+  else if (!people.length) empty = <EmptyState title="Ninguém por aqui ainda" text="Tente outro filtro ou aumente a distância." cta="Ajustar filtros" onPress={() => setShowFilters(true)} />;
+
+  return (
+    <Screen>
+      <FlatList
+        data={people}
+        keyExtractor={(r) => r.uid}
+        numColumns={3}
+        ListHeaderComponent={header}
+        ListEmptyComponent={<View>{empty}</View>}
+        columnWrapperStyle={{ gap: 10, paddingHorizontal: 20 }}
+        contentContainerStyle={{ gap: 10, paddingBottom: TAB_BAR_SPACE + 40 }}
+        refreshControl={<RefreshControl refreshing={false} onRefresh={() => { discovery.autoStart(); refresh((v) => v + 1); }} tintColor={C.ink} colors={[C.ink]} />}
+        renderItem={({ item, index }) => {
+          const liked = likedIds.has(item.uid), distance = coarseDistance(item.km);
+          return (
+            <Enter kind="up" delay={Math.min(index, 12) * 40}>
+              <Tile width={tileW} name={item.profile.displayName} photo={item.profile.photoURL} distance={distance} liked={liked} fav={favorites.ids.includes(item.uid)}
+                onOpen={() => { rememberPerson(item.uid, { profile: item.profile, distance }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item.uid } }); }}
+                onLike={() => void toggleLike(item.uid, liked)} />
+            </Enter>
+          );
+        }}
+      />
+      <FiltersModal open={showFilters} filters={filters} radius={radius} onClose={() => setShowFilters(false)}
+        onApply={(f, r) => { setFilters(f); setRadius(r); setShowFilters(false); }} />
+    </Screen>
+  );
 }
+
+function Tile({ width, name, photo, distance, liked, fav, onOpen, onLike }: { width: number; name: string; photo: string | null; distance: string; liked: boolean; fav: boolean; onOpen: () => void; onLike: () => void }) {
+  return (
+    <PressScale onPress={onOpen} label={'Ver perfil de ' + name} style={[st.tile, { width }]}>
+      {photo ? <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" transition={450} accessible={false} />
+        : <View style={[StyleSheet.absoluteFill, st.noPhoto]}><Icon name="user" size={40} color={C.muted} /></View>}
+      <Svg style={st.shade} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
+        <Defs><LinearGradient id="t" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#000" stopOpacity={0} /><Stop offset="1" stopColor="#000" stopOpacity={0.72} /></LinearGradient></Defs>
+        <Rect x="0" y="0" width="1" height="1" fill="url(#t)" />
+      </Svg>
+      {fav ? <View style={st.favTag}><Icon name="star" size={14} stroke={2.4} /></View> : null}
+      <View style={st.info} pointerEvents="none">
+        <Text style={st.name} numberOfLines={1}>{name}</Text>
+        <View style={st.distRow}><Icon name="pin" size={14} color="#FFFFFF" stroke={2.2} /><Text style={st.dist} numberOfLines={1}>{distance}</Text></View>
+      </View>
+      <PressScale onPress={onLike} label={(liked ? 'Descurtir ' : 'Curtir ') + name} style={[st.heart, { backgroundColor: liked ? C.yellow : 'rgba(255,255,255,.85)' }]}>
+        <HeartIcon filled={liked} />
+      </PressScale>
+    </PressScale>
+  );
+}
+
+function HeartIcon({ filled }: { filled: boolean }) {
+  return <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 8 2.8C20 15 12 20 12 20z" fill={filled ? C.ink : 'none'} stroke={C.ink} strokeWidth={2.2} strokeLinejoin="round" /></Svg>;
+}
+
+function PinSolid() {
+  return <Svg width={30} height={30} viewBox="0 0 24 24"><Path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" fill={C.yellow} /><Circle cx={12} cy={10} r={2.6} fill="#FFFFFF" /></Svg>;
+}
+
+function EmptyState({ title, text, cta, onPress, secondary, onSecondary }: { title: string; text: string; cta: string; onPress: () => void; secondary?: string; onSecondary?: () => void }) {
+  return (
+    <Enter kind="fade" style={st.empty}>
+      <View style={st.emptyIcon}><PinSolid /></View>
+      <Text style={st.emptyTitle}>{title}</Text>
+      <Text style={st.emptyText}>{text}</Text>
+      <PressScale onPress={onPress} label={cta} style={st.emptyCta}><Text style={st.emptyCtaText}>{cta}</Text></PressScale>
+      {secondary && onSecondary ? <PressScale onPress={onSecondary} label={secondary} style={{ height: 40, justifyContent: 'center' }}><Text style={[st.emptyText, { fontFamily: F.bold }]}>{secondary}</Text></PressScale> : null}
+    </Enter>
+  );
+}
+
+const st = StyleSheet.create({
+  header: { paddingTop: 14, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  title: { fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.7, color: C.ink },
+  sub: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 26, alignSelf: 'flex-start' },
+  subText: { fontFamily: F.regular, fontSize: 15, color: C.text2, flexShrink: 1 },
+  filterBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
+  chips: { gap: 8, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 12 },
+  chip: { height: 44, paddingHorizontal: 16, borderRadius: 22, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, flexDirection: 'row', alignItems: 'center', gap: 7 },
+  chipOn: { backgroundColor: C.yellow, borderColor: C.yellow },
+  chipText: { fontFamily: F.medium, fontSize: 16, color: C.ink },
+  err: { marginHorizontal: 20, marginBottom: 8, fontFamily: F.regular, fontSize: 13, color: C.danger },
+  tile: { height: 190, borderRadius: 18, overflow: 'hidden', backgroundColor: C.border },
+  noPhoto: { alignItems: 'center', justifyContent: 'center' },
+  shade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 96 },
+  favTag: { position: 'absolute', top: 8, left: 8, width: 26, height: 26, borderRadius: 13, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
+  info: { position: 'absolute', left: 10, right: 44, bottom: 10, gap: 2 },
+  name: { fontFamily: F.heavy, fontSize: 19, letterSpacing: -0.3, color: '#FFFFFF' },
+  distRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  dist: { fontFamily: F.regular, fontSize: 13, color: '#FFFFFF', flexShrink: 1 },
+  heart: { position: 'absolute', right: 8, bottom: 10, width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  empty: { marginTop: 50, alignItems: 'center', gap: 8, paddingHorizontal: 28 },
+  emptyIcon: { width: 96, height: 96, borderRadius: 48, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { marginTop: 6, fontFamily: F.heavy, fontSize: 18, color: C.ink, textAlign: 'center' },
+  emptyText: { fontFamily: F.regular, fontSize: 15, lineHeight: 22, color: C.text2, textAlign: 'center' },
+  emptyCta: { marginTop: 8, height: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: C.yellow, justifyContent: 'center' },
+  emptyCtaText: { fontFamily: F.heavy, fontSize: 15, color: C.ink },
+});

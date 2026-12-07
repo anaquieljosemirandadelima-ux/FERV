@@ -7,7 +7,7 @@ import {auth} from '@/lib/firebase';
 import {discoveryCell,disableDiscovery,enableDiscovery,readDiscovery} from '@/lib/social';
 import {shouldWrite,UPDATE_INTERVAL} from '@/lib/discovery';
 import {friendlyError} from '@/lib/errors';
-type Context={hash:string|null;loading:boolean;busy:boolean;error:string|null;revision:number;pendingHide:boolean;locate:()=>Promise<void>;hide:()=>Promise<void>;retry:()=>void;settings:()=>void};
+type Context={place:string|null;autoStart:()=>void;hash:string|null;loading:boolean;busy:boolean;error:string|null;revision:number;pendingHide:boolean;locate:()=>Promise<void>;hide:()=>Promise<void>;retry:()=>void;settings:()=>void};
 const DiscoveryCtx=createContext<Context|null>(null);
 async function position(){
  // A localização pode demorar indefinidamente com GPS desligado; dar saída recuperável.
@@ -15,9 +15,14 @@ async function position(){
  try{return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('Não foi possível obter a localização. Ative o GPS e tente novamente.')),20000);})]);}
  finally{if(timer)clearTimeout(timer);}
 }
+async function describePlace(latitude:number,longitude:number){
+ // Nome da cidade só para exibir no aparelho; nunca é enviado ao servidor.
+ if(Platform.OS==='web')return null;
+ try{const [a]=await Location.reverseGeocodeAsync({latitude,longitude});if(!a)return null;const city=a.city||a.subregion||a.district;const uf=a.region&&a.region.length<=3?a.region:(a.region||'');return city?(uf?city+' – '+uf:city):null;}catch{return null;}
+}
 export function DiscoveryProvider({children}:{children:ReactNode}){
  const {user,profile}=useAuth(),uid=user?.uid??'',visible=profile?.visible===true;
- const [hash,setHash]=useState<string|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[revision,setRevision]=useState(0),[retryCount,setRetry]=useState(0),[pendingHide,setPendingHide]=useState(false);
+ const [place,setPlace]=useState<string|null>(null),[hash,setHash]=useState<string|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[revision,setRevision]=useState(0),[retryCount,setRetry]=useState(0),[pendingHide,setPendingHide]=useState(false);
  const current=useRef<string|null>(null),lastWrite=useRef(0),generation=useRef(0),lock=useRef(false),queue=useRef<Promise<void>>(Promise.resolve());
  const hideKey='ferv:discovery-off:'+uid;
  const active=(g:number)=>g===generation.current&&auth().currentUser?.uid===uid&&visible;
@@ -58,6 +63,7 @@ export function DiscoveryProvider({children}:{children:ReactNode}){
   }
   if(Platform.OS!=='web'&&!await Location.hasServicesEnabledAsync())throw new Error('O GPS está desligado. Ative a localização do aparelho.');
   const pos=await position();
+  void describePlace(pos.coords.latitude,pos.coords.longitude).then(p=>{if(p&&active(g))setPlace(p);});
   if(!active(g)||(!ask&&Platform.OS!=='web'&&AppState.currentState!=='active'))return;
   const coords:[number,number]=[pos.coords.latitude,pos.coords.longitude],next=discoveryCell(coords);
   if(shouldWrite(current.current,next,lastWrite.current)){
@@ -82,6 +88,9 @@ export function DiscoveryProvider({children}:{children:ReactNode}){
   const sub=AppState.addEventListener('change',s=>{if(s==='active')tick();});
   return()=>{clearInterval(timer);sub.remove();};
  },[uid,visible,!!hash,loading]);
+ // Localização automática (sem botão): se a pessoa já autorizou e não desligou, ativa sozinha.
+ const autoStart=()=>{if(!uid||!visible||loading||pendingHide||current.current||lock.current)return;void (async()=>{if(await AsyncStorage.getItem(hideKey)==='1')return;const p=await Location.getForegroundPermissionsAsync();if(!p.granted)return;await enqueue(g=>refresh(g,false),false);})().catch(()=>{});};
+ useEffect(()=>{if(!loading&&!hash)autoStart();const sub=AppState.addEventListener('change',s=>{if(s==='active')autoStart();});return()=>sub.remove();},[uid,visible,loading,!!hash,pendingHide]);
  const locate=()=>{if(pendingHide)return Promise.resolve();return enqueue(g=>refresh(g,true),true);};
  const hide=async()=>{
   if(!uid||!visible)return;
@@ -90,6 +99,6 @@ export function DiscoveryProvider({children}:{children:ReactNode}){
   const job=queue.current.catch(()=>{}).then(async()=>{await AsyncStorage.setItem(hideKey,'1');if(active(g)){await disableDiscovery(uid);if(active(g))setPendingHide(false);}}).catch(e=>{if(active(g))setError('Não foi possível desativar no servidor. '+friendlyError(e));}).finally(()=>{if(g===generation.current){lock.current=false;setBusy(false);}});
   queue.current=job;await job;
  };
- return <DiscoveryCtx.Provider value={{hash:visible?hash:null,loading,busy,error,revision,pendingHide,locate,hide,retry:()=>setRetry(v=>v+1),settings:()=>{void Linking.openSettings().catch(()=>setError('Abra as configurações de localização do aparelho.'));}}}>{children}</DiscoveryCtx.Provider>;
+ return <DiscoveryCtx.Provider value={{place:visible&&hash?place:null,autoStart,hash:visible?hash:null,loading,busy,error,revision,pendingHide,locate,hide,retry:()=>setRetry(v=>v+1),settings:()=>{void Linking.openSettings().catch(()=>setError('Abra as configurações de localização do aparelho.'));}}}>{children}</DiscoveryCtx.Provider>;
 }
 export function useDiscovery(){const ctx=useContext(DiscoveryCtx);if(!ctx)throw new Error('DiscoveryProvider ausente');return ctx;}

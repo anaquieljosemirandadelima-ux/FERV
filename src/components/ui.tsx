@@ -1,5 +1,5 @@
-import { useRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { C, F, R, S, T } from '@/theme';
 import {useReducedMotion} from '@/lib/useReducedMotion';
@@ -7,14 +7,14 @@ import { Icon, type IconName } from './Icon';
 
 /** Botão que encolhe de leve ao tocar (mesmo efeito do protótipo). */
 export function PressScale({ onPress, children, style, disabled, label, role = 'button' }: {
-  onPress?: () => void; children: ReactNode; style?: ViewStyle | ViewStyle[]; disabled?: boolean; label?: string; role?: 'button' | 'tab' | 'link';
+  onPress?: () => void; children: ReactNode; style?: StyleProp<ViewStyle>; disabled?: boolean; label?: string; role?: 'button' | 'tab' | 'link';
 }) {
   const v = useRef(new Animated.Value(1)).current,reduced=useReducedMotion();
   const to = (n: number) => {if(reduced){v.stopAnimation();v.setValue(1);return;}Animated.spring(v, { toValue: n, useNativeDriver: false, speed: 40, bounciness: 6 }).start();};
   return (
     <Pressable onPress={onPress} disabled={disabled} onPressIn={() => to(0.94)} onPressOut={() => to(1)}
       accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}>
-      <Animated.View style={[style as ViewStyle, { transform: [{ scale: v }] }]}>{children}</Animated.View>
+      <Animated.View style={[style, { transform: [{ scale: v }] }]}>{children}</Animated.View>
     </Pressable>
   );
 }
@@ -120,4 +120,25 @@ export const s = StyleSheet.create({
   notice: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', padding: 14, borderRadius: R.field, backgroundColor: '#FEFCE8' },
   notYet: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.x3, gap: 10, paddingBottom: 120 },
   notYetIcon: { width: 76, height: 76, borderRadius: 38, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
+});
+
+/** Interruptor amarelo com bolinha animada (".knob" do protótipo). */
+export function Toggle({ value, onChange, label, disabled }: { value: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  const reduced = useReducedMotion();
+  const x = useRef(new Animated.Value(value ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduced) { x.setValue(value ? 1 : 0); return; }
+    Animated.spring(x, { toValue: value ? 1 : 0, useNativeDriver: false, speed: 16, bounciness: 9 }).start();
+  }, [value, reduced, x]);
+  return (
+    <Pressable onPress={() => !disabled && onChange(!value)} accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value, disabled: !!disabled }} hitSlop={8}>
+      <Animated.View style={[s2.track, { opacity: disabled ? 0.5 : 1, backgroundColor: x.interpolate({ inputRange: [0, 1], outputRange: [C.borderStrong, C.yellow] }) }]}>
+        <Animated.View style={[s2.knob, { transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }) }] }]} />
+      </Animated.View>
+    </Pressable>
+  );
+}
+const s2 = StyleSheet.create({
+  track: { width: 52, height: 32, borderRadius: 16, padding: 3, justifyContent: 'center' },
+  knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#FFFFFF', shadowColor: '#111827', shadowOpacity: 0.3, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
 });

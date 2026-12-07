@@ -97,6 +97,9 @@ function Gate() {
         <Stack.Screen name="seguranca-conversas" />
         <Stack.Screen name="moderacao" />
         <Stack.Screen name="privacidade" />
+        <Stack.Screen name="permissoes" options={{ animation: reduced ? 'none' : 'fade', gestureEnabled: false }} />
+        <Stack.Screen name="pessoa/[uid]" />
+        <Stack.Screen name="solicitacoes" />
       </Stack.Protected>
       <Stack.Protected guard={__DEV__}>
         <Stack.Screen name="dev/anexos" />

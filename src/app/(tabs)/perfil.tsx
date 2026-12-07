@@ -1,10 +1,11 @@
 import { useEffect,useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthProvider';
 import { Icon, type IconName } from '@/components/Icon';
-import { GhostButton, PressScale, Screen, TabHeader } from '@/components/ui';
+import { GhostButton, PressScale, Screen, Toggle } from '@/components/ui';
+import { Enter } from '@/components/Motion';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
 import {pushSupported,pushEnabled,enablePush,disablePush} from '@/lib/pushNative';
 import {presenceEnabled,setPresencePreference,updatePresence} from '@/lib/notificationState';
@@ -33,53 +34,68 @@ export default function Perfil() {
   if (profile.bodyType) facts.push(['arm', profile.bodyType]);
   const tags = [...profile.styles, ...profile.lookingFor, ...profile.interests];
 
+  const signOutAll=()=>{ void (async()=>{await Promise.race([disablePush(user.uid).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,18000))]);await Promise.race([updatePresence(user.uid,false).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,1500))]);await signOut();})().catch(e=>setErr(friendlyError(e))); };
+  const go=(path:'/editar-perfil'|'/privacidade'|'/seguranca-conversas'|'/moderacao')=>router.push(path);
+  const rows:{icon:IconName;label:string;onPress?:()=>void;toggle?:{value:boolean;onChange:(v:boolean)=>void};hint?:string}[]=[
+    {icon:'edit',label:'Editar perfil',onPress:()=>go('/editar-perfil')},
+    {icon:'pin',label:'Aparecer em Pessoas por perto',hint:profile.visible?'Quem estiver perto pode ver seu perfil.':'Perfil oculto: ninguém te encontra.',toggle:{value:profile.visible,onChange:()=>void visibility()}},
+    {icon:'eye',label:'Mostrar quando estou online',hint:'Só para quem já conversa com você.',toggle:{value:presence,onChange:(v)=>{void setPresencePreference(user.uid,v).then(()=>setPresence(v)).catch(e=>setErr(friendlyError(e)));}}},
+    ...(pushSupported()?[{icon:'bell' as IconName,label:'Notificações',toggle:{value:push,onChange:(v:boolean)=>{void (v?enablePush(user.uid):disablePush(user.uid)).then(()=>setPush(v)).catch(e=>setErr(friendlyError(e)));}}}]:[]),
+    {icon:'lock',label:'Privacidade e segurança',onPress:()=>go('/privacidade')},
+    {icon:'shield',label:'Segurança das conversas',onPress:()=>go('/seguranca-conversas')},
+    {icon:'ban',label:'Bloqueados ('+blocks.ids.length+')',onPress:()=>setShowBlocks(v=>!v)},
+    ...(moderator?[{icon:'flag' as IconName,label:'Moderação',onPress:()=>go('/moderacao')}]:[]),
+  ];
   return (
     <Screen>
-      <TabHeader icon="user" title="Perfil" />
-      <ScrollView contentContainerStyle={{ padding: S.xl, paddingBottom: TAB_BAR_SPACE + 40, gap: S.lg }}>
-        <View style={st.card}>
-          {profile.photoURL ? <Image source={{ uri: profile.photoURL }} style={st.photo} contentFit="cover" accessibilityLabel="Sua foto" />
-            : <View style={[st.photo, st.noPhoto]}><Icon name="user" size={40} color={C.muted} /></View>}
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={[T.title, { fontSize: 22 }]} numberOfLines={1}>{profile.displayName}, {profile.age}</Text>
-            <Text style={T.small} numberOfLines={3}>{profile.bio || 'Sem descrição ainda.'}</Text>
-          </View>
-        </View>
-        {facts.length > 0 && (
-          <View style={st.wrap}>{facts.map(([i, t]) => <View key={t} style={st.fact}><Icon name={i} size={18} color={C.text2} /><Text style={st.factText}>{t}</Text></View>)}</View>
-        )}
-        {tags.length > 0 && <View style={st.wrap}>{tags.map((t) => <View key={t} style={st.tag}><Text style={st.factText}>{t}</Text></View>)}</View>}
-        <PressScale onPress={() => router.push('/editar-perfil')} label="Editar perfil" style={st.row}>
-          <View style={st.tile}><Icon name="edit" size={20} /></View>
-          <Text style={[T.body, { flex: 1, fontFamily: F.bold }]}>Editar perfil</Text>
-          <Icon name="chev" size={20} color={C.muted} stroke={2.4} />
-        </PressScale>
-        <Text style={T.label}>Notificações e presença</Text>
-        {pushSupported()?<GhostButton title={push?'Desativar notificações push':'Ativar notificações push'} onPress={()=>{void (push?disablePush(user.uid):enablePush(user.uid)).then(()=>setPush(!push)).catch(e=>setErr(friendlyError(e)));}}/>:null}
-        <GhostButton title={presence?'Ocultar presença':'Mostrar presença aos contatos'} onPress={()=>{void setPresencePreference(user.uid,!presence).then(()=>setPresence(!presence)).catch(e=>setErr(friendlyError(e)));}}/>
-        <Text style={T.label}>Privacidade</Text>
-        <GhostButton title="Central de privacidade" onPress={()=>router.push('/privacidade')}/>
-        {moderator?<GhostButton title="Moderação" onPress={()=>router.push('/moderacao')}/>:null}
-        <GhostButton title="Segurança das conversas" onPress={()=>router.push('/seguranca-conversas')}/>
-        <GhostButton title={profile.visible?'Ocultar meu perfil':'Tornar perfil visível'} onPress={()=>void visibility()}/>
-        <Text style={T.small}>{profile.visible?'Seu perfil pode ser encontrado. A descoberta por GPS é opcional.':'Perfil oculto; a descoberta foi desativada.'}</Text>
-        <GhostButton title={'Bloqueados ('+blocks.ids.length+')'} onPress={()=>setShowBlocks(v=>!v)}/>
-        {showBlocks?<View style={{gap:8}}><Feedback loading={blocks.loading} error={blocks.error}/>{blocks.ids.map(id=><View key={id} style={{gap:6}}><Text style={T.small} numberOfLines={1}>Conta {id.slice(0,10)}…</Text><GhostButton title="Desbloquear" onPress={()=>{void setPrivateItem('blocks',user.uid,id,false).catch(e=>setErr(friendlyError(e)));}}/></View>)}</View>:null}
+      <View style={st.header}>
+        <Enter kind="drop" style={{flex:1}}><Text style={T.tabTitle} accessibilityRole="header">Perfil</Text></Enter>
+        <Enter kind="drop" delay={40}><PressScale onPress={()=>go('/editar-perfil')} label="Editar perfil" style={st.editBtn}><Icon name="edit" size={20} stroke={2.2}/></PressScale></Enter>
+      </View>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: S.xl, paddingBottom: TAB_BAR_SPACE + 40, gap: S.lg }}>
+        <Enter kind="up">
+          <PressScale onPress={()=>router.push({pathname:'/pessoa/[uid]',params:{uid:user.uid}})} label="Ver meu perfil" style={st.card}>
+            {profile.photoURL ? <Image source={{ uri: profile.photoURL }} style={st.photo} contentFit="cover" transition={300} accessibilityLabel="Sua foto" />
+              : <View style={[st.photo, st.noPhoto]}><Icon name="user" size={40} color={C.muted} /></View>}
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={st.name} numberOfLines={1}>{profile.displayName}, {profile.age}</Text>
+              <Text style={st.link}>Ver meu perfil</Text>
+            </View>
+          </PressScale>
+        </Enter>
+        <Enter kind="up" delay={60} style={st.menu}>
+          {rows.map((r,i)=>{
+            const inner=<><View style={st.tile}><Icon name={r.icon} size={20} /></View><View style={{flex:1,gap:2}}><Text style={st.rowText}>{r.label}</Text>{r.hint?<Text style={T.small}>{r.hint}</Text>:null}</View>{r.toggle?<Toggle value={r.toggle.value} onChange={r.toggle.onChange} label={r.label} disabled={busy}/>:<Icon name="chev" size={20} color={C.muted} stroke={2.4} />}</>;
+            return <Enter key={r.label} kind="rise" delay={80+i*30}>{r.toggle?<View style={st.row}>{inner}</View>:<Pressable onPress={r.onPress} style={({pressed})=>[st.row,pressed?{backgroundColor:C.yellowPale}:null]} accessibilityRole="button" accessibilityLabel={r.label}>{inner}</Pressable>}</Enter>;
+          })}
+        </Enter>
+        {showBlocks?<Enter kind="drop" style={{gap:8}}><Feedback loading={blocks.loading} error={blocks.error}/>{!blocks.ids.length&&!blocks.loading?<Text style={T.small}>Ninguém bloqueado.</Text>:null}{blocks.ids.map(id=><View key={id} style={st.blockRow}><Text style={[T.small,{flex:1}]} numberOfLines={1}>Conta {id.slice(0,10)}…</Text><GhostButton title="Desbloquear" onPress={()=>{void setPrivateItem('blocks',user.uid,id,false).catch(e=>setErr(friendlyError(e)));}}/></View>)}</Enter>:null}
         {err && <Text style={[T.small, { color: C.danger }]}>{err}</Text>}
-        <GhostButton title="Sair" danger onPress={() => { void (async()=>{await Promise.race([disablePush(user.uid).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,18000))]);await Promise.race([updatePresence(user.uid,false).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,1500))]);await signOut();})().catch(e=>setErr(friendlyError(e))); }} />
+        <Enter kind="rise" delay={360}>
+          <Pressable onPress={signOutAll} style={({pressed})=>[st.row,st.menu,pressed?{backgroundColor:'#FEF2F2'}:null]} accessibilityRole="button" accessibilityLabel="Sair">
+            <View style={[st.tile,{backgroundColor:'#FEF2F2'}]}><Icon name="logout" size={20} color={C.danger}/></View><Text style={[st.rowText,{flex:1,color:C.danger}]}>Sair</Text>
+          </Pressable>
+        </Enter>
       </ScrollView>
     </Screen>
   );
 }
 
 const st = StyleSheet.create({
+  header: { paddingTop: 14, paddingHorizontal: 20, paddingBottom: 10, flexDirection: 'row', alignItems: 'center' },
+  editBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
+  name: { fontFamily: F.heavy, fontSize: 20, color: C.ink },
+  link: { fontFamily: F.bold, fontSize: 16, color: '#A16207' },
+  menu: { borderRadius: 24, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, padding: 6, shadowColor: C.ink, shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  rowText: { fontFamily: F.semibold, fontSize: 17, color: C.ink },
+  blockRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   card: { flexDirection: 'row', gap: S.lg, alignItems: 'center' },
-  photo: { width: 88, height: 88, borderRadius: 44, backgroundColor: C.field },
+  photo: { width: 76, height: 76, borderRadius: 38, backgroundColor: C.field },
   noPhoto: { alignItems: 'center', justifyContent: 'center' },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   fact: { flexDirection: 'row', gap: 6, alignItems: 'center', height: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: C.field },
   tag: { height: 36, paddingHorizontal: 12, borderRadius: 18, backgroundColor: C.yellowSoft, justifyContent: 'center' },
   factText: { fontFamily: F.semibold, fontSize: 14, color: C.ink },
-  row: { height: 58, borderRadius: R.field, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10, borderWidth: 1, borderColor: C.line },
+  row: { minHeight: 64, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 10, paddingVertical: 8 },
   tile: { width: 38, height: 38, borderRadius: 12, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
 });
