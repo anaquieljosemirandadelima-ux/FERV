@@ -35,12 +35,13 @@ export default function Perfil() {
   const tags = [...profile.styles, ...profile.lookingFor, ...profile.interests];
 
   const signOutAll=()=>{ void (async()=>{await Promise.race([disablePush(user.uid).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,18000))]);await Promise.race([updatePresence(user.uid,false).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,1500))]);await signOut();})().catch(e=>setErr(friendlyError(e))); };
-  const go=(path:'/editar-perfil'|'/privacidade'|'/seguranca-conversas'|'/moderacao')=>router.push(path);
+  const go=(path:'/configuracoes'|'/editar-perfil'|'/privacidade'|'/seguranca-conversas'|'/moderacao')=>router.push(path);
   const rows:{icon:IconName;label:string;onPress?:()=>void;toggle?:{value:boolean;onChange:(v:boolean)=>void};hint?:string}[]=[
     {icon:'edit',label:'Editar perfil',onPress:()=>go('/editar-perfil')},
     {icon:'pin',label:'Aparecer em Pessoas por perto',hint:profile.visible?'Quem estiver perto pode ver seu perfil.':'Perfil oculto: ninguém te encontra.',toggle:{value:profile.visible,onChange:()=>void visibility()}},
     {icon:'eye',label:'Mostrar quando estou online',hint:'Só para quem já conversa com você.',toggle:{value:presence,onChange:(v)=>{void setPresencePreference(user.uid,v).then(()=>setPresence(v)).catch(e=>setErr(friendlyError(e)));}}},
     ...(pushSupported()?[{icon:'bell' as IconName,label:'Notificações',toggle:{value:push,onChange:(v:boolean)=>{void (v?enablePush(user.uid):disablePush(user.uid)).then(()=>setPush(v)).catch(e=>setErr(friendlyError(e)));}}}]:[]),
+    {icon:'prefs',label:'Configurações',onPress:()=>go('/configuracoes')},
     {icon:'lock',label:'Privacidade e segurança',onPress:()=>go('/privacidade')},
     {icon:'shield',label:'Segurança das conversas',onPress:()=>go('/seguranca-conversas')},
     {icon:'ban',label:'Bloqueados ('+blocks.ids.length+')',onPress:()=>setShowBlocks(v=>!v)},
