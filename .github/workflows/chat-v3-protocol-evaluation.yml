@@ -25,6 +25,7 @@ jobs:
           cp tests/chat-v3/*.mjs tests/chat-v3/*.ts server/chat-v3/*.cjs src/lib/chatV3Core.ts src/lib/chatV3Transport.ts src/lib/chatCrypto.ts "$RUNNER_TEMP/ferv-protocol/"
           cd "$RUNNER_TEMP/ferv-protocol"
           npm init -y >/dev/null
+          npm pkg set type=module
           npm install --save-exact --ignore-scripts --omit=optional --no-audit --no-fund --legacy-peer-deps @open-e2ee/signal-protocol-sdk@15.0.0
           node protocol-smoke.mjs
           node relay-smoke.mjs
