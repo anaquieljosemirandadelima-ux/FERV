@@ -8,6 +8,7 @@ import {PrivacyShield} from '@/components/PrivacyShield';
 import {type Restriction} from '@/lib/moderation';
 import {deleteAccount,finishDeletionOnDevice} from '@/lib/accountDeletion';
 import {resumeLocalDeletions} from '@/lib/localDeletion';
+import {clearTemporaryMediaAtStartup} from '@/lib/tempMedia';
 import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { ensureIdentity } from '@/lib/chatKeys';
 import { signOut } from '@/lib/googleSignIn';
@@ -29,7 +30,7 @@ function Gate() {
   const [exitError,setExitError]=useState<string|null>(null);
   const [localReady,setLocalReady]=useState(false),[localError,setLocalError]=useState(false),[localRetry,setLocalRetry]=useState(0);
   useEffect(()=>{if(localReady&&!chatV3Enabled&&status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[localReady,status,user?.uid]);
-  useEffect(()=>{let live=true;setLocalReady(false);setLocalError(false);void resumeLocalDeletions().then(()=>{if(live)setLocalReady(true);}).catch(()=>{if(live)setLocalError(true);});return()=>{live=false;};},[localRetry]);
+  useEffect(()=>{let live=true;setLocalReady(false);setLocalError(false);void clearTemporaryMediaAtStartup().then(()=>resumeLocalDeletions()).then(()=>{if(live)setLocalReady(true);}).catch(()=>{if(live)setLocalError(true);});return()=>{live=false;};},[localRetry]);
   const [exiting,setExiting]=useState(false),[deleteConfirm,setDeleteConfirm]=useState(''),[showDelete,setShowDelete]=useState(false);
   const [confirmedRequest,setConfirmedRequest]=useState<{uid:string;confirmed:boolean}|null>(null);
   const path = usePathname(),reduced=useReducedMotion();

@@ -3,10 +3,9 @@ import {Modal,View,Text,AppState,Platform,ScrollView} from 'react-native';
 import {Image} from 'expo-image';
 import {useAudioPlayer,useAudioPlayerStatus} from 'expo-audio';
 import {useVideoPlayer,VideoView} from 'expo-video';
-import {File,Paths} from 'expo-file-system';
+import {makeTempMedia,removeTemporaryMedia} from '@/lib/tempMedia';
 import {GhostButton,PrimaryButton,Notice,Screen} from './ui';
 import {exportMedia} from '@/lib/mediaPicker';
-import {cleanName} from '@/lib/mediaCrypto';
 import {T,C} from '@/theme';
 export type PreviewData={data:Uint8Array;name:string;mime:string};
 function Audio({uri}:{uri:string}){const player=useAudioPlayer(uri),state=useAudioPlayerStatus(player);return <View style={{gap:12}}><Text style={T.body}>Áudio · {Math.floor(state.currentTime)} / {Math.floor(state.duration)} s</Text><PrimaryButton title={state.playing?'Pausar':'Reproduzir'} onPress={()=>state.playing?player.pause():player.play()}/><GhostButton title="Voltar ao início" onPress={()=>void player.seekTo(0)}/></View>;}
@@ -20,9 +19,9 @@ export function MediaPreview({value,onClose}:{value:PreviewData|null;onClose:()=
    if(Platform.OS==='web'){
     const url=URL.createObjectURL(new Blob([new Uint8Array(value.data)],{type:value.mime}));setUri(url);cleanup=()=>URL.revokeObjectURL(url);
    }else{
-    const file=new File(Paths.cache,'ferv-preview-'+Date.now()+'-'+cleanName(value.name).replace(/^\.+/,'arquivo'));file.create();file.write(value.data);setUri(file.uri);cleanup=()=>{if(file.exists)file.delete();};
+    const file=makeTempMedia(value.name);cleanup=()=>removeTemporaryMedia(file.uri);file.create();file.write(value.data);setUri(file.uri);
    }
-  }catch{setError('Não foi possível abrir o arquivo.');}
+  }catch{try{cleanup();}catch{}setError('Não foi possível abrir o arquivo.');}
   const sub=AppState.addEventListener('change',s=>{if(s!=='active')onClose();});
   return()=>{sub.remove();try{cleanup();}catch{}};
  },[value]);

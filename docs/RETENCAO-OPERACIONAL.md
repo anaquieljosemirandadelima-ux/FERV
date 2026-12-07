@@ -9,3 +9,5 @@ Regras técnicas implementadas; não é uma declaração de conformidade jurídi
 - Novos pins de contato têm separador inequívoco por conta e índice persistente. Pins antigos V2 são chaves públicas de verificação, têm separador ambíguo e não podem ser apagados por prefixo sem risco a outra conta; exigem reconfirmação. O cofre Android não permite enumerar chaves antigas.
 
 - Células de descoberta com 24 horas e registros de presença com cinco minutos são removidos pelo worker, usando as janelas já existentes no aplicativo. A transação confirma o prazo novamente antes de apagar e preserva dados renovados.
+
+- Arquivos temporários em texto claro: apagar cópias de mídia selecionada e gravações após leitura/descarte, remover prévias/exportações temporárias ao fechar e limpar pastas de cache descartáveis do FERV/Expo no início frio antes de montar telas. Arquivos originais da galeria, documentos externos e bancos criptografados nunca entram nessa limpeza. Não é garantia de sobrescrita forense de armazenamento flash.
