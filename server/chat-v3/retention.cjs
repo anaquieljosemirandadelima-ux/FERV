@@ -1,0 +1,34 @@
+'use strict';
+// Operational expiry only. Do not purge reports, moderation audits, or local histories.
+const PAGE=10;
+async function expireMedia(db,ref,time){
+ const p=ref.path.split('/');if(p.length!==4||p[0]!=='chatV3Media'||p[2]!=='items')return false;
+ const quota=db.doc(p.slice(0,2).join('/'));
+ return db.runTransaction(async tx=>{
+  const s=await tx.get(ref),m=s.data(),q=await tx.get(quota),v=q.data();
+  if(!m)return false;
+  const expiry=m.complete?m.expiresAt:m.uploadUntil;
+  if(!Number.isSafeInteger(expiry)||expiry>time)return false;
+  if(!Number.isSafeInteger(m.chunks)||m.chunks<1||m.chunks>44||!Number.isSafeInteger(m.bytes)||m.bytes<=0)throw Error('Invalid expired media metadata');
+  for(let i=0;i<m.chunks;i++)tx.delete(db.doc(ref.path+'/chunks/'+i));tx.delete(ref);
+  if(v){const recorded=(v.items??[]).some(x=>x.id===ref.id);tx.set(quota,{...v,used:Math.max(0,(v.used??0)-(recorded?m.bytes:0)),items:(v.items??[]).filter(x=>x.id!==ref.id)});}
+  return true;
+ });
+}
+async function expireSignal(db,ref,time){
+ if(!/^chatV3P2P\/[^/]+\/sessions\/[^/]+$/.test(ref.path))return false;
+ return db.runTransaction(async tx=>{const s=await tx.get(ref),v=s.data();if(!v||!Number.isSafeInteger(v.expiresAt)||v.expiresAt>time)return false;tx.delete(ref);return true;});
+}
+async function expireToken(db,ref,time){
+ if(!/^chatV3PushTokens\/[^/]+$/.test(ref.path))return false;
+ return db.runTransaction(async tx=>{
+  const s=await tx.get(ref),v=s.data();if(!v||!Number.isSafeInteger(v.expiresAt)||v.expiresAt>time||! /^[A-Za-z0-9_-]{1,128}$/.test(v.uid))return false;
+  const owner=db.doc('chatV3PushAccounts/'+v.uid),a=await tx.get(owner);tx.delete(ref);
+  if(a.exists)tx.set(owner,{...a.data(),tokens:(a.data().tokens??[]).filter(id=>id!==ref.id)});return true;
+ });
+}
+async function drainRetention(db,time=Date.now()){
+ const q=[['media',db.collectionGroup('items').where('cleanupAt','<=',time),expireMedia],['p2p',db.collectionGroup('sessions').where('expiresAt','<=',time),expireSignal],['tokens',db.collection('chatV3PushTokens').where('expiresAt','<=',time),expireToken]];
+ for(const [,query,fn] of q){const s=await query.limit(PAGE).get();for(const d of s.docs)await fn(db,d.ref,time);}
+}
+module.exports={expireMedia,expireSignal,expireToken,drainRetention};

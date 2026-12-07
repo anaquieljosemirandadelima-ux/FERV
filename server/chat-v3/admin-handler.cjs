@@ -5,6 +5,7 @@ const {pushService}=require('./push.cjs');
 const {moderation}=require('./moderation.cjs');
 const {drainCalls}=require('./calls.cjs');
 const {deletionWorker}=require('./deletion.cjs');
+const {drainRetention}=require('./retention.cjs');
 // Explicit deploy-time Firebase Admin instances. No browser credentials.
 function createAdminHandler({auth,db,messaging,enabled=false,allowedOrigins=[],deletionEnabled=false}){
  const service=authority({auth,store:adminStore(db)});
@@ -22,6 +23,6 @@ function createAdminHandler({auth,db,messaging,enabled=false,allowedOrigins=[],d
  }
  const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push,moderation:moderation({auth,db})});
  const deletion=deletionWorker({auth,db,enabled:enabled&&deletionEnabled});handle.drainDeletion=()=>deletion.drain();
- handle.drainPush=()=>push.drain();handle.drainCalls=()=>drainCalls(db);return handle;
+ handle.drainPush=()=>push.drain();handle.drainCalls=()=>drainCalls(db);handle.drainRetention=()=>enabled?drainRetention(db):Promise.resolve();return handle;
 }
 module.exports={createAdminHandler};

@@ -44,7 +44,7 @@ async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
   const chunks=Math.ceil(p.bytes/CHUNK),expiresAt=p.targetUid===null?null:(grant?.expiresAt??time+TTL),cleanupAt=Math.min(expiresAt??Infinity,time+UPLOAD_TTL);
   for(const e of expired){const old=path(owner,e.id);for(let i=0;i<e.chunks;i++)tx.delete(old+'/chunks/'+i);tx.delete(old);}
   tx.set(quota(owner),{used:used+p.bytes,items:[...keep,{id:p.mediaId,bytes:p.bytes,chunks,expiresAt:cleanupAt}]});
-  tx.create(ref,{...p,owner,actor:actorId,chunks,received:[],complete:false,createdAt:time,expiresAt,uploadUntil:cleanupAt,grantGeneration:grant?.generation??null});
+  tx.create(ref,{...p,owner,actor:actorId,chunks,received:[],complete:false,createdAt:time,expiresAt,cleanupAt,uploadUntil:cleanupAt,grantGeneration:grant?.generation??null});
   return {chunks};
  }
  check(m,'Media unavailable');
@@ -64,7 +64,7 @@ async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
    check(!m.complete,'Upload already complete');tx.create(cp,{data:p.chunk,digest:hash(p.chunk)});tx.set(ref,{...m,received:[...m.received,p.index]});return {stored:true};
   }
   check(m.received.length===m.chunks,'Upload incomplete');
-  if(!m.complete){const q=await tx.get(quota(owner));check(q?.items?.some(x=>x.id===p.mediaId),'Media quota record missing');tx.set(ref,{...m,complete:true});tx.set(quota(owner),{...q,items:q.items.map(x=>x.id===p.mediaId?{...x,expiresAt:m.expiresAt}:x)});}return {complete:true};
+  if(!m.complete){const q=await tx.get(quota(owner));check(q?.items?.some(x=>x.id===p.mediaId),'Media quota record missing');tx.set(ref,{...m,complete:true,cleanupAt:m.expiresAt});tx.set(quota(owner),{...q,items:q.items.map(x=>x.id===p.mediaId?{...x,expiresAt:m.expiresAt}:x)});}return {complete:true};
  }
  check(m.complete&&(m.expiresAt===null||m.expiresAt>time),'Media expired or incomplete');
  if(owner!==actorUid){check(m.targetUid===actorUid&&m.targetDevices.includes(actorId),'Media access denied');await contact(tx,owner,actorUid,m.requestId);const grant=await album(tx,owner,actorUid,m.albumId,time);if(grant)check(grant.generation===m.grantGeneration,'Album grant replaced');}

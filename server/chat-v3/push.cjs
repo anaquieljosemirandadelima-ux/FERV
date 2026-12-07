@@ -30,7 +30,7 @@ function pushService({auth,db,messaging,now=Date.now}){
    const s=await tx.get(source),d=s.data();if(!d)throw Error('Event unavailable');
    const accepted=p.kind==='accepted',actor=accepted?d.to:d.from,target=accepted?d.from:d.to;
    if(actor!==uid||(p.kind==='request'&&d.status!=='pending')||(accepted&&d.status!=='accepted'))throw Error('Event unavailable');
-   const createdAt=(accepted?d.updatedAt:d.createdAt)?.toMillis?.();if(!Number.isSafeInteger(createdAt))throw Error('Invalid event time');
+   const createdAt=(accepted?d.updatedAt:d.createdAt)?.toMillis?.();if(!Number.isSafeInteger(createdAt)||createdAt>now()+30000||createdAt<now()-86400000)throw Error('Invalid or expired event time');
    const eventKey=p.kind+':'+p.id+':'+createdAt,jobId=sha(eventKey);
    const a=await tx.get(db.doc('users/'+actor+'/blocks/'+target)),b=await tx.get(db.doc('users/'+target+'/blocks/'+actor)),j=db.doc('chatV3PushJobs/'+jobId),old=await tx.get(j);
    const ar=await tx.get(db.doc('accountRestrictions/'+actor)),br=await tx.get(db.doc('accountRestrictions/'+target));
