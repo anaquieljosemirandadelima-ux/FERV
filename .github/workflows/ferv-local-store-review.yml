@@ -1,0 +1,28 @@
+name: FERV - revisar API de limpeza local SDK
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['.github/workflows/ferv-local-store-review.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const root='node_modules/@open-e2ee/signal-protocol-sdk';
+          function walk(p){for(const d of fs.readdirSync(p,{withFileTypes:true})){const f=path.join(p,d.name);if(d.isDirectory())walk(f);else if(/(expo|web-sqlite|local-store|store\/types)\.(d\.ts|js|mjs)$/.test(f)){const s=fs.readFileSync(f,'utf8');if(s.length<80000){console.log('FERV_API '+f);for(const l of s.split('\n'))if(/delete|destroy|clear|wipe|SecureStore|keychain|databaseName|indexedDB|close\(/i.test(l))console.log(l.slice(0,500));}}}}
+          walk(root);
+          JS
