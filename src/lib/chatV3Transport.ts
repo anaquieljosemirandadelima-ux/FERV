@@ -36,7 +36,7 @@ export function createChatV3Transport(options:TransportOptions){
   const newSignature=newSeed?hex(nacl.sign.detached(message,nacl.sign.keyPair.fromSeed(newSeed).secretKey)):undefined;
   return post('/execute',{challengeId:ch.id,payload,signature,...(newSignature?{newSignature}:{})});
  }
- return {publicKey:hex(signing.publicKey),call,
+ return {publicKey:hex(signing.publicKey),call,signDevice:(data:Uint8Array)=>hex(nacl.sign.detached(data,signing.secretKey)),
   enroll:()=>call<{deviceId:string}>('first',null,{signingPublicKey:hex(signing.publicKey)}),
   listOwnDevices:(actor:string)=>call<{devices:RemoteDevice[];revision:number}>('listOwnDevices',actor,{}),
   listPeerDevices:(actor:string,targetUid:string,requestId:string)=>call<{devices:RemoteDevice[];revision:number}>('listPeerDevices',actor,{targetUid,requestId}),

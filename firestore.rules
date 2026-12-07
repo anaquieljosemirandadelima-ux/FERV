@@ -304,5 +304,11 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['readThrough']) && request.resource.data.readThrough == request.time;
       allow delete: if isOwner(uid);
     }
+    match /chatV3Calls/{document=**} { allow read, write: if false; }
+    match /chatV3CallSlots/{document=**} { allow read, write: if false; }
+    match /chatV3CallInvites/{uid} {
+      allow get: if hasAccount() && isOwner(uid);
+      allow list, write: if false;
+    }
   }
 }

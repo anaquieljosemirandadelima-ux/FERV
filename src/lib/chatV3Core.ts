@@ -2,6 +2,7 @@ import {createSignalProtocolClient,ProtocolAddress,type Ciphertext,type PreKeyBu
 import {createCompositeIdentityV1,generateEcSignedPreKey,generateEcOneTimePreKeys,generateKyberLastResortPreKey,generateKemOneTimePreKeys} from '@open-e2ee/signal-protocol-sdk/keys';
 import {type createChatV3Transport,canonical,type Json,type RemoteDevice} from './chatV3Transport';
 import {hex} from './chatCrypto';
+import {callProofText,verifyCallProof,type CallContext,type CallState,type CallMode} from './callProtocol';
 import {MEDIA_CHUNK,MEDIA_MAX,sealMedia,openMedia,mediaDigest,encode64,decode64,cleanName,mediaMime,validPointer,type MediaPointer} from './mediaCrypto';
 import {bytesToBase64} from '@open-e2ee/signal-protocol-sdk/encoding';
 const address=(id:string)=>ProtocolAddress.create('ferv-'+id,1);
@@ -81,6 +82,27 @@ export class ChatV3Runtime{
   await this.storage.verifyContactIdentity(addr,identity);
   await this.storage.setMetadata(pinKey(peer,remote.deviceId),JSON.stringify(remote.identity));
  });}
+ async checkCallPeer(c:CallState,peer:string,requestId:string,remote:RemoteDevice){
+  if(c.requestId!==requestId||!remote.identity||!await this.verified(peer,remote))throw Error('Contato não verificado.');
+  const caller=c.caller===this.uid&&c.callerDevice===this.actor&&c.callee===peer&&c.calleeDevice===remote.deviceId;
+  const callee=c.callee===this.uid&&c.calleeDevice===this.actor&&c.caller===peer&&c.callerDevice===remote.deviceId;
+  if(!caller&&!callee)throw Error('Chamada de outro aparelho.');
+  if(callee&&c.offer)verifyCallProof(c,'offer',c.offer,c.offerProof,remote.identity.ed25519PublicKey);
+  if(caller&&c.answer)verifyCallProof(c,'answer',c.answer,c.answerProof!,remote.identity.ed25519PublicKey);
+ }
+ startCall(requestId:string,peer:string,remote:RemoteDevice,mode:CallMode,offer:string){return this.exclusive(async()=>{
+  if(!this.actor||!await this.verified(peer,remote))throw Error('Verifique o aparelho do contato.');
+  const c:CallContext={callId:hex(await this.env.random(16)),requestId,caller:this.uid,callerDevice:this.actor,callee:peer,calleeDevice:remote.deviceId,mode};
+  const proof=this.transport.signDevice(callProofText(c,'offer',offer));
+  return this.call<CallState>('callStart',{callId:c.callId,requestId,targetUid:peer,targetDevice:remote.deviceId,mode,offer,proof});
+ });}
+ pollCall(callId:string){return this.exclusive(()=>this.call<CallState>('callPoll',{callId}));}
+ acceptCall(c:CallState,peer:string,requestId:string,remote:RemoteDevice,answer:string){return this.exclusive(async()=>{
+  await this.checkCallPeer(c,peer,requestId,remote);if(c.callee!==this.uid||c.state!=='ringing')throw Error('Chamada indisponível.');
+  const proof=this.transport.signDevice(callProofText(c,'answer',answer));
+  return this.call<CallState>('callAccept',{callId:c.callId,answer,proof});
+ });}
+ endCall(callId:string,decline=false){return this.exclusive(()=>this.call<CallState>(decline?'callDecline':'callEnd',{callId}));}
  maintain(){return this.exclusive(async()=>{
   const status=await this.call<{version:number;remaining:number;rotatedAt:number}>('bundleStatus',{});
   if(status.remaining>=3&&Date.now()-status.rotatedAt<ROTATION)return;
