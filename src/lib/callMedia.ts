@@ -11,6 +11,6 @@ export const openCallMedia:OpenCallMedia=(mode,signal,onRemote,onState)=>openMed
   if(signal.aborted)throw Error('Chamada cancelada.');
   return await mediaDevices.getUserMedia({audio:true,video:mode==='video'?{facingMode:'user',width:640,height:480,frameRate:24}:false}) as unknown as Stream;
  },
- peer:()=>new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]}) as unknown as Parameters<typeof openMediaCall>[0]['peer'] extends ()=>infer P?P:never,
+ peer:()=>new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]}) as unknown as ReturnType<Parameters<typeof openMediaCall>[0]['peer']>,
  description:d=>new RTCSessionDescription(d)
 },mode,signal,onRemote,onState);

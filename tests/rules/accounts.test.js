@@ -342,3 +342,12 @@ test('marcar todas as notificações é privado e eventos de atividade não acei
  await assertSucceeds(getDoc(event(a)));await assertFails(getDoc(event(b)));
  await assertFails(getDoc(doc(a,'chatV3P2P','ana','sessions','x')));
 });
+
+test('convite de chamada particular; SDP e locks exclusivos do servidor',async()=>{
+ await signup('ana',years(25));await signup('bia',years(25));
+ const a=env.authenticatedContext('ana').firestore(),b=env.authenticatedContext('bia').firestore();
+ const marker=db=>doc(db,'chatV3CallInvites','ana');
+ await env.withSecurityRulesDisabled(ctx=>setDoc(marker(ctx.firestore()),{state:'ringing'}));
+ await assertSucceeds(getDoc(marker(a)));await assertFails(getDoc(marker(b)));await assertFails(setDoc(marker(a),{state:'accepted'}));
+ for(const p of ['chatV3Calls','chatV3CallSlots'])await assertFails(getDoc(doc(a,p,'ana')));
+});

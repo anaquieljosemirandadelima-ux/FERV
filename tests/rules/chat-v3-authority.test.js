@@ -115,3 +115,34 @@ test('sinalização P2P só aceita resposta do aparelho destinatário e expira',
  clock+=181000;
  await expect(perform('bob','p2pRead',bid,{owner:'alice',mediaId},b)).rejects.toThrow(/unavailable/);
 });
+
+test('chamadas: convite assinado, aceite exclusivo, bloqueio, limite de uma chamada e fim',async()=>{
+ const a=identity(),b=identity(),aid=await first('alice',a),bid=await first('bob',b);
+ await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore();for(const [uid,id,who] of [['alice',aid,a],['bob',bid,b]])await setDoc(doc(d,'chatV3Accounts',uid,'devices',id),{active:true,signingPublicKey:who.publicKey,protocolIdentity:{version:1}},{merge:true});});
+ const callId='d'.repeat(32),offer='v=0\r\no=test-offer',answer='v=0\r\no=test-answer';
+ const c={callId,requestId:'alice:bob',caller:'alice',callerDevice:aid,callee:'bob',calleeDevice:bid,mode:'video'};
+ const callProof=(c,kind,sdp,who)=>sign(null,require('../../server/chat-v3/calls.cjs').proofText(c,kind,sdp),who.privateKey).toString('hex');
+ const payload={callId,requestId:c.requestId,targetUid:'bob',targetDevice:bid,mode:c.mode,offer,proof:callProof(c,'offer',offer,a)};
+ await expect(perform('alice','callStart',aid,{...payload,proof:callProof(c,'offer',offer,b)},a)).rejects.toThrow(/signature/);
+ expect((await perform('alice','callStart',aid,payload,a)).state).toBe('ringing');
+ expect((await perform('bob','callPoll',bid,{callId},b)).offer).toBe(offer);
+ await expect(perform('alice','callAccept',aid,{callId,answer,proof:callProof(c,'answer',answer,a)},a)).rejects.toThrow(/not ringing/);
+ const other={...c,callId:'e'.repeat(32)};
+ await expect(perform('alice','callStart',aid,{...payload,callId:other.callId,proof:callProof(other,'offer',offer,a)},a)).rejects.toThrow(/busy/);
+ await expect(perform('bob','callAccept',bid,{callId,answer,proof:callProof(c,'answer',answer,a)},b)).rejects.toThrow(/signature/);
+ expect((await perform('bob','callAccept',bid,{callId,answer,proof:callProof(c,'answer',answer,b)},b)).state).toBe('accepted');
+ expect((await perform('alice','callPoll',aid,{callId},a)).answer).toBe(answer);
+ await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore(),'users','bob','blocks','alice'),{createdAt:clock}));
+ await expect(perform('alice','callPoll',aid,{callId},a)).rejects.toThrow(/blocked/);
+ expect((await perform('bob','callEnd',bid,{callId},b)).state).toBe('ended');
+});
+test('chamada não atendida expira e não permite aceitar fora do prazo',async()=>{
+ const a=identity(),b=identity(),aid=await first('alice',a),bid=await first('bob',b);
+ await env.withSecurityRulesDisabled(async ctx=>{const d=ctx.firestore();for(const [uid,id,who] of [['alice',aid,a],['bob',bid,b]])await setDoc(doc(d,'chatV3Accounts',uid,'devices',id),{active:true,signingPublicKey:who.publicKey,protocolIdentity:{version:1}},{merge:true});});
+ const callId='f'.repeat(32),offer='v=0\r\no=test-offer',answer='v=0\r\no=test-answer',c={callId,requestId:'alice:bob',caller:'alice',callerDevice:aid,callee:'bob',calleeDevice:bid,mode:'audio'};
+ const proof=(kind,sdp,who)=>sign(null,require('../../server/chat-v3/calls.cjs').proofText(c,kind,sdp),who.privateKey).toString('hex');
+ await perform('alice','callStart',aid,{callId,requestId:c.requestId,targetUid:'bob',targetDevice:bid,mode:'audio',offer,proof:proof('offer',offer,a)},a);
+ clock+=61000;
+ expect((await perform('bob','callPoll',bid,{callId},b)).state).toBe('missed');
+ await expect(perform('bob','callAccept',bid,{callId,answer,proof:proof('answer',answer,b)},b)).rejects.toThrow(/not ringing/);
+});
