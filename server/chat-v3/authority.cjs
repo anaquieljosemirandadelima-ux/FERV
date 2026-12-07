@@ -105,14 +105,14 @@ function authority({auth,store,now=Date.now}){
     check(!(await tx.get(signingPath)),'Device signing key already registered');
     tx.create(signingPath,{deviceId:allocated});
     tx.create(device(uid,allocated),{signingPublicKey:payload.signingPublicKey,active:true,version:0,createdAt:time});
-    tx.set(account(uid),{activeCount:(accountState?.activeCount??0)+1,revision:(accountState?.revision??0)+1});
+    tx.set(account(uid),{activeCount:(accountState?.activeCount??0)+1,revision:(accountState?.revision??0)+1,devices:[...(accountState?.devices??[]),allocated]});
     result={deviceId:allocated};
    }else if(ch.operation==='revoke'){
     check(payload.target!==ch.actor,'Use another active device to revoke this device');
     const target=await tx.get(device(uid,payload.target));check(target&&target.active===true,'Device revoked or unknown');
     check(accountState.activeCount>1,'Cannot revoke the last active device');
     tx.set(device(uid,payload.target),{signingPublicKey:target.signingPublicKey,active:false,version:target.version,createdAt:target.createdAt,revokedAt:time});
-    tx.set(account(uid),{activeCount:accountState.activeCount-1,revision:accountState.revision+1});
+    tx.set(account(uid),{activeCount:accountState.activeCount-1,revision:accountState.revision+1,devices:(accountState.devices??[]).filter(id=>id!==payload.target)});
     result={revoked:payload.target};
    }else if(ch.operation==='rotate'){
     check(payload.version===actor.version+1,'Stale key version');

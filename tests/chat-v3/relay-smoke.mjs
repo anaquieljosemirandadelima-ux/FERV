@@ -56,7 +56,11 @@ try{
  await a.call('publishBundle',{version:1,bundles:[await bundle(alice)]});
  await b.call('publishBundle',{version:1,bundles:[await bundle(bob)]});
  const requestId='ferv-test-alice:ferv-test-bob',target={targetUid:'ferv-test-bob',targetDevice:b.deviceId,requestId};
+ assert.equal((await a.call('listOwnDevices',{})).devices[0].deviceId,a.deviceId);
+ assert.equal((await a.call('listPeerDevices',{targetUid:target.targetUid,requestId})).devices[0].deviceId,b.deviceId);
+ assert.equal((await b.call('bundleStatus',{})).remaining,1);
  const claimed=await a.call('claimBundle',target);
+ assert.equal((await b.call('bundleStatus',{})).remaining,0);
  await assert.rejects(a.call('claimBundle',target),/exhausted/);
  await alice.client.establishSession(bob.client.address(),claimed.bundle);
  const text='FERV authenticated relay test 🔐';
@@ -65,10 +69,12 @@ try{
  assert.equal((await a.call('sendEnvelope',payload)).duplicate,false);
  assert.equal((await a.call('sendEnvelope',payload)).duplicate,true);
  await assert.rejects(a.call('readEnvelope',{messageId}),/unavailable/);
+ assert.deepEqual((await b.call('listInbox',{requestId})).items.map(x=>x.messageId),[messageId]);
  const envelope=await b.call('readEnvelope',{messageId});
  assert.equal(envelope.senderUid,'ferv-test-alice');
  assert.equal(await bob.client.decryptMessage(alice.client.address(),envelope.ciphertext),text);
  await b.call('ackEnvelope',{messageId});
+ assert.equal((await b.call('listInbox',{requestId})).items.length,0);
  await assert.rejects(b.call('readEnvelope',{messageId}),/acknowledged/);
  assert.equal((await a.call('sendEnvelope',payload)).duplicate,true);
  assert.ok(!JSON.stringify([...data]).includes(text));

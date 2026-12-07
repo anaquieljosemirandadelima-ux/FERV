@@ -37,6 +37,12 @@ function validate(operation,p){
   const first=p.bundles[0];
   for(const b of p.bundles)assert(b.registrationId===first.registrationId&&b.deviceId===first.deviceId&&JSON.stringify(b.identity)===JSON.stringify(first.identity)&&JSON.stringify(b.ecSignedPreKey)===JSON.stringify(first.ecSignedPreKey),'Inconsistent bundle');
   assert(new Set(p.bundles.map(b=>b.ecOneTimePreKey.publicKey)).size===p.bundles.length&&new Set(p.bundles.map(b=>b.kemOneTimePreKey.publicKey)).size===p.bundles.length,'Repeated one-time key');
+ }else if(operation==='listOwnDevices'||operation==='bundleStatus'){
+  exact(p,[]);
+ }else if(operation==='listPeerDevices'){
+  exact(p,['targetUid','requestId']);assert(uid(p.targetUid)&&typeof p.requestId==='string'&&/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(p.requestId),'Invalid contact');
+ }else if(operation==='listInbox'){
+  exact(p,['requestId']);assert(typeof p.requestId==='string'&&/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(p.requestId),'Invalid contact');
  }else if(operation==='claimBundle'){
   exact(p,['targetUid','targetDevice','requestId']);peer(p);
  }else if(operation==='sendEnvelope'){
@@ -58,6 +64,24 @@ async function contact(tx,uid,target,requestId){
 const hash=value=>createHash('sha256').update(value).digest('hex');
 async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
  const path=devicePath(uid,actorId);
+ if(operation==='bundleStatus')return {version:actor.bundleVersion??0,remaining:Math.max(0,(actor.bundles?.length??0)-(actor.bundleNext??0)),rotatedAt:actor.bundleRotatedAt??0};
+ if(operation==='listOwnDevices'||operation==='listPeerDevices'){
+  const target=operation==='listOwnDevices'?uid:p.targetUid;
+  if(target!==uid)await contact(tx,uid,target,p.requestId);
+  const state=await tx.get('chatV3Accounts/'+target),rows=[];
+  for(const id of state?.devices??[]){
+   const d=await tx.get(devicePath(target,id));
+   if(d?.active===true)rows.push({deviceId:id,protocolDeviceId:d.protocolDeviceId??null,identity:d.protocolIdentity??null,createdAt:d.createdAt});
+  }
+  return {devices:rows,revision:state?.revision??0};
+ }
+ if(operation==='listInbox'){
+  const r=await tx.get('requests/'+p.requestId);
+  assert(r&&r.status==='accepted'&&(r.from===uid||r.to===uid),'Contact not accepted');
+  const other=r.from===uid?r.to:r.from;await contact(tx,uid,other,p.requestId);
+  const items=(actor.pendingInbox??[]).filter(e=>e.requestId===p.requestId).slice(0,100);
+  return {items};
+ }
  if(operation==='publishBundle'){
   assert(p.version===(actor.bundleVersion??0)+1,'Stale bundle version');
   // A signed challenge binds the entire public bundle to this exact registered device.
@@ -70,7 +94,7 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
   const paths=p.bundles.flatMap(b=>[b.ecOneTimePreKey.publicKey,b.kemOneTimePreKey.publicKey]).map(key=>path+'/usedBundleKeys/'+hash(key));
   for(const k of paths)assert(!(await tx.get(k)),'Reused bundle prekey');
   for(const k of paths)tx.create(k,{version:p.version});
-  tx.set(path,{...actor,protocolIdentity:first.identity,protocolRegistrationId:first.registrationId,protocolDeviceId:first.deviceId,bundleVersion:p.version,bundles:p.bundles,bundleNext:0});
+  tx.set(path,{...actor,protocolIdentity:first.identity,protocolRegistrationId:first.registrationId,protocolDeviceId:first.deviceId,bundleVersion:p.version,bundles:p.bundles,bundleNext:0,bundleRotatedAt:time});
   return {version:p.version,remaining:p.bundles.length};
  }
  if(operation==='claimBundle'||operation==='sendEnvelope'){
@@ -86,7 +110,9 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
   const destination=messagePath(p.targetUid,p.targetDevice,p.messageId),old=await tx.get(destination);
   const envelope={senderUid:uid,senderDevice:actorId,senderProtocolDevice:actor.protocolDeviceId,requestId:p.requestId,messageId:p.messageId,ciphertext:p.ciphertext,createdAt:time,acknowledged:false};
   if(old){assert(old.senderUid===uid&&old.senderDevice===actorId&&old.requestId===p.requestId&&old.ciphertextHash===hash(p.ciphertext),'Message ID collision');return {messageId:p.messageId,duplicate:true,createdAt:old.createdAt};}
+  const pending=target.pendingInbox??[];assert(pending.length<200,'Recipient inbox full');
   tx.create(destination,{...envelope,ciphertextHash:hash(p.ciphertext)});
+  tx.set(targetPath,{...target,pendingInbox:[...pending,{messageId:p.messageId,requestId:p.requestId,createdAt:time}]});
   return {messageId:p.messageId,duplicate:false,createdAt:time};
  }
  if(operation==='readEnvelope'||operation==='ackEnvelope'){
@@ -96,7 +122,7 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
    assert(!old.acknowledged,'Envelope acknowledged');
    return {senderUid:old.senderUid,senderDevice:old.senderDevice,senderProtocolDevice:old.senderProtocolDevice,requestId:old.requestId,messageId:old.messageId,ciphertext:old.ciphertext,createdAt:old.createdAt};
   }
-  if(!old.acknowledged){const {ciphertext,...rest}=old;tx.set(destination,{...rest,acknowledged:true,acknowledgedAt:time});}
+  if(!old.acknowledged){const {ciphertext,...rest}=old;tx.set(destination,{...rest,acknowledged:true,acknowledgedAt:time});tx.set(path,{...actor,pendingInbox:(actor.pendingInbox??[]).filter(e=>e.messageId!==p.messageId)});}
   return {messageId:p.messageId,acknowledged:true};
  }
  throw new Error('Unsupported relay operation');
