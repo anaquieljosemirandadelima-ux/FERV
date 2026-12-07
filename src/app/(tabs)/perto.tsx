@@ -32,7 +32,7 @@ export default function Perto() {
   const [radius, setRadius] = useState<number>(DEFAULT_RADIUS), [filters, setFilters] = useState<NearbyFilters>(DEFAULT_FILTERS), [showFilters, setShowFilters] = useState(false);
   const [rows, setRows] = useState<Nearby[]>([]), [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false), [rev, refresh] = useState(0), [chip, setChip] = useState<ChipId>('all');
   const likes = useRelations('likes', uid), favorites = usePrivateList('favorites', uid), blocks = usePrivateList('blocks', uid);
-  const lock = useRef(false);
+  const lock = useRef(false), queryKey = useRef('');
   const { width } = useWindowDimensions();
   const tileW = Math.floor((Math.min(width, 600) - 40 - 20) / 3);
 
@@ -40,8 +40,10 @@ export default function Perto() {
   useEffect(() => {
     let active = true; setError(null);
     if (!uid || !hash || !profile?.visible) { setRows([]); setLoading(false); return; }
+    // Troca de raio ou de lugar invalida o resultado anterior; atualizar a mesma busca mantém a grade.
+    const key = hash + '|' + radius; if (queryKey.current !== key) { queryKey.current = key; setRows([]); }
     setLoading(true);
-    void findNearby(uid, hash, radius).then((v) => { if (active) setRows(v); }).catch((e) => { if (active) setError(friendlyError(e)); }).finally(() => { if (active) setLoading(false); });
+    void findNearby(uid, hash, radius).then((v) => { if (active) setRows(v); }).catch((e) => { if (active) { setRows([]); setError(friendlyError(e)); } }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [uid, hash, radius, rev, discovery.revision, profile?.visible]);
 
