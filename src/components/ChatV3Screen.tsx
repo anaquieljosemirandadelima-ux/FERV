@@ -6,6 +6,7 @@ import {BackHeader,Field,GhostButton,Notice,PrimaryButton,Screen} from '@/compon
 import {openChatV3,type ChatV3Runtime,type LocalChatMessage} from '@/lib/chatV3Runtime';
 import {sendDirect,receiveDirect} from '@/lib/p2pTransfer';
 import {type MediaPointer} from '@/lib/mediaCrypto';
+import {ChatCallPanel} from '@/components/ChatCallPanel';
 import {ChatMediaActions} from '@/components/ChatMediaActions';
 import {MediaPreview,type PreviewData} from '@/components/MediaPreview';
 import {type PickedMedia} from '@/lib/mediaPicker';
@@ -73,6 +74,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  async function transfer(media:MediaPointer,send:boolean){if(!runtime||directAbort.current)return;const control=new AbortController();directAbort.current=control;setDirectConfirm(null);setDirectProgress(0);setDirectStatus(send?'Aguardando aceite no outro aparelho…':'Conectando ao outro aparelho…');try{await (send?sendDirect(runtime,id,peer,media,control.signal,setDirectProgress):receiveDirect(runtime,id,peer,media,control.signal,setDirectProgress));setDirectStatus('Transferência direta concluída.');}catch(e){setDirectStatus(friendlyError(e));}finally{directAbort.current=null;}}
  const ready=!!runtime&&!!device&&connected&&syncReady&&remotes.length>0&&remotes.every(d=>d.verified);
  return <Screen edges={['top','bottom']}><BackHeader title={online?name+' · Ativo há pouco':name} onBack={()=>router.canGoBack()?router.back():router.replace('/(tabs)/conversas')} right={<GhostButton title="Opções" onPress={()=>setOptions(v=>!v)}/>}/>
+ {runtime&&device?<ChatCallPanel runtime={runtime} requestId={id} peer={peer} name={name} remotes={remotes} ready={ready} disabled={busy||!!directAbort.current}/>:null}
  <KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':undefined} style={{flex:1}}>
  <ScrollView ref={scroll} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled">
  {loading?<Text style={T.small}>Abrindo armazenamento criptografado…</Text>:null}
