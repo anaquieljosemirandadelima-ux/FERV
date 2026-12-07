@@ -20,6 +20,7 @@ function validate(op,p){
  else return false;return true;
 }
 async function contact(tx,owner,other,requestId){
+ check(!await tx.get('accountRestrictions/'+owner)&&!await tx.get('accountRestrictions/'+other),'Contact restricted');
  const r=await tx.get('requests/'+requestId);
  check(r&&r.status==='accepted'&&((r.from===owner&&r.to===other)||(r.to===owner&&r.from===other)),'Contact not accepted');
  check(!await tx.get('users/'+owner+'/blocks/'+other)&&!await tx.get('users/'+other+'/blocks/'+owner),'Contact blocked');

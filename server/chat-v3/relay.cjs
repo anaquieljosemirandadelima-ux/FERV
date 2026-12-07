@@ -57,6 +57,7 @@ const devicePath=(uid,id)=>'chatV3Accounts/'+uid+'/devices/'+id;
 const messagePath=(uid,id,msg)=>devicePath(uid,id)+'/inbox/'+msg;
 async function contact(tx,uid,target,requestId){
  assert(uid!==target,'Use separate own-device sync');
+ assert(!await tx.get('accountRestrictions/'+target),'Contact restricted');
  const r=await tx.get('requests/'+requestId);
  assert(r&&r.status==='accepted'&&((r.from===uid&&r.to===target)||(r.to===uid&&r.from===target)),'Contact not accepted');
  const a=await tx.get('users/'+uid+'/blocks/'+target),b=await tx.get('users/'+target+'/blocks/'+uid);

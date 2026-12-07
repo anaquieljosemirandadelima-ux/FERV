@@ -10,6 +10,7 @@ function pushService({auth,db,messaging,now=Date.now}){
   const id=sha(p.token),ref=db.doc('chatV3PushTokens/'+id),account=db.doc('chatV3PushAccounts/'+uid);
   await db.runTransaction(async tx=>{
    const profile=await tx.get(db.doc('users/'+uid));if(!profile.exists)throw Error('Account unavailable');
+   const restriction=await tx.get(db.doc('accountRestrictions/'+uid));if(p.enabled&&restriction.exists)throw Error('Account restricted');
    const a=await tx.get(account),old=await tx.get(ref);
    const oldUid=old.data()?.uid,prior=oldUid&&oldUid!==uid?db.doc('chatV3PushAccounts/'+oldUid):null;
    const previous=prior?await tx.get(prior):null;
@@ -32,7 +33,8 @@ function pushService({auth,db,messaging,now=Date.now}){
    const createdAt=(accepted?d.updatedAt:d.createdAt)?.toMillis?.();if(!Number.isSafeInteger(createdAt))throw Error('Invalid event time');
    const eventKey=p.kind+':'+p.id+':'+createdAt,jobId=sha(eventKey);
    const a=await tx.get(db.doc('users/'+actor+'/blocks/'+target)),b=await tx.get(db.doc('users/'+target+'/blocks/'+actor)),j=db.doc('chatV3PushJobs/'+jobId),old=await tx.get(j);
-   if(a.exists||b.exists)return null;if(old.exists)return jobId;
+   const ar=await tx.get(db.doc('accountRestrictions/'+actor)),br=await tx.get(db.doc('accountRestrictions/'+target));
+   if(a.exists||b.exists||ar.exists||br.exists)return null;if(old.exists)return jobId;
    tx.create(j,{target,actor,requestId:accepted?p.id:null,kind:p.kind,status:'pending',createdAt:now(),attempts:0});
    tx.create(db.doc('users/'+target+'/activity/'+eventKey),{actor,kind:p.kind,requestId:accepted?p.id:null,createdAt});return jobId;
   });if(jobId)await dispatch(jobId);return {ok:true};
@@ -45,10 +47,11 @@ function pushService({auth,db,messaging,now=Date.now}){
    if(!d||d.status==='sent'||d.status==='skipped'||(d.status==='sending'&&d.leaseUntil>time))return null;
    if(d.createdAt+86400000<time||d.attempts>=3){tx.set(ref,{...d,status:'skipped'});return null;}
    const a=await tx.get(db.doc('users/'+d.actor+'/blocks/'+d.target)),b=await tx.get(db.doc('users/'+d.target+'/blocks/'+d.actor));
+   const ar=await tx.get(db.doc('accountRestrictions/'+d.actor)),br=await tx.get(db.doc('accountRestrictions/'+d.target));
    const prefs=d.requestId?await tx.get(db.doc('users/'+d.target+'/conversationPreferences/'+d.requestId)):null;
    const account=await tx.get(db.doc('chatV3PushAccounts/'+d.target));
    const tokens=[];for(const t of account.data()?.tokens??[]){if((d.finishedTokens??[]).includes(t))continue;const s=await tx.get(db.doc('chatV3PushTokens/'+t)),v=s.data();if(v?.uid===d.target&&v.expiresAt>time)tokens.push(v.token);}
-   if(a.exists||b.exists||prefs?.data()?.muted||!tokens.length){tx.set(ref,{...d,status:d.deliveredCount>0?'sent':'skipped'});return null;}
+   if(a.exists||b.exists||ar.exists||br.exists||prefs?.data()?.muted||!tokens.length){tx.set(ref,{...d,status:d.deliveredCount>0?'sent':'skipped'});return null;}
    const attempt=d.attempts+1;tx.set(ref,{...d,status:'sending',leaseUntil:time+60000,attempts:attempt});return {...d,tokens,attempt};
   });
   if(!job)return;

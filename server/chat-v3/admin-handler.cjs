@@ -2,6 +2,7 @@
 const {authority,adminStore}=require('./authority.cjs');
 const {handler}=require('./http.cjs');
 const {pushService}=require('./push.cjs');
+const {moderation}=require('./moderation.cjs');
 // Explicit deploy-time Firebase Admin instances. No browser credentials.
 function createAdminHandler({auth,db,messaging,enabled=false,allowedOrigins=[]}){
  const service=authority({auth,store:adminStore(db)});
@@ -17,7 +18,7 @@ function createAdminHandler({auth,db,messaging,enabled=false,allowedOrigins=[]})
    tx.set(ref,{windowStart,count:count+1});return true;
   });
  }
- const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push});
+ const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push,moderation:moderation({auth,db})});
  handle.drainPush=()=>push.drain();return handle;
 }
 module.exports={createAdminHandler};

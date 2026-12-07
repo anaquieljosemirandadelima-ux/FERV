@@ -14,7 +14,8 @@ service cloud.firestore {
     function adultBirth(ts) {
       return ts is timestamp && ts <= request.time && ageAt(ts) >= 18 && ageAt(ts) <= 100;
     }
-    function hasAccount() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function unrestricted(uid) { return !exists(/databases/$(database)/documents/accountRestrictions/$(uid)); }
+    function hasAccount() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && unrestricted(request.auth.uid); }
     function notBlocked(a,b) {
       return !exists(/databases/$(database)/documents/users/$(a)/blocks/$(b))
         && !exists(/databases/$(database)/documents/users/$(b)/blocks/$(a));
@@ -25,7 +26,7 @@ service cloud.firestore {
     // Dados privados: só a própria pessoa lê. Data de nascimento não muda depois do cadastro.
     match /users/{uid} {
       allow read: if isOwner(uid);
-      allow create: if isOwner(uid)
+      allow create: if isOwner(uid) && unrestricted(uid)
         && request.resource.data.keys().hasOnly(['email', 'birthDate', 'adultSelfDeclared', 'termsAcceptedAt', 'createdAt'])
         && adultBirth(request.resource.data.birthDate)
         && request.resource.data.adultSelfDeclared == true
@@ -48,14 +49,14 @@ service cloud.firestore {
           && d.visible is bool
           && d.updatedAt == request.time;
       }
-      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true && notBlocked(request.auth.uid,uid));
+      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true && unrestricted(uid) && notBlocked(request.auth.uid,uid));
       allow list: if false;
       // No cadastro o perfil é criado no mesmo lote que users/{uid}; getAfter confere a data de nascimento.
-      allow create: if isOwner(uid) && validProfile(request.resource.data)
+      allow create: if isOwner(uid) && unrestricted(uid) && validProfile(request.resource.data)
         && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate)
         && request.resource.data.age == ageAt(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
       // A idade não pode ser editada pelo app.
-      allow update: if isOwner(uid) && validProfile(request.resource.data) && request.resource.data.age == resource.data.age
+      allow update: if isOwner(uid) && hasAccount() && validProfile(request.resource.data) && request.resource.data.age == resource.data.age
         && (request.resource.data.visible == true || !existsAfter(/databases/$(database)/documents/discoveries/$(uid)));
       allow delete: if false;
     }
@@ -73,7 +74,7 @@ service cloud.firestore {
       allow delete: if isOwner(uid);
     }
     function targetVisible(uid) {
-      return exists(/databases/$(database)/documents/users/$(uid))
+      return unrestricted(uid) && exists(/databases/$(database)/documents/users/$(uid))
         && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true;
     }
     function validRelation(id,d) {
@@ -165,7 +166,7 @@ service cloud.firestore {
         let contact = get(/databases/$(database)/documents/requests/$(requestId)).data;
         return hasAccount() && contact.status == 'accepted'
           && (contact.from == request.auth.uid || contact.to == request.auth.uid)
-          && notBlocked(contact.from,contact.to);
+          && notBlocked(contact.from,contact.to) && unrestricted(contact.from) && unrestricted(contact.to);
       }
       function validEnvelope(d) {
         return d.keys().hasOnly(['senderId','format','ciphertext','createdAt'])
@@ -211,7 +212,7 @@ service cloud.firestore {
       let grant = get(/databases/$(database)/documents/albumShares/$(owner + ':' + albumId + ':' + request.auth.uid)).data;
       return grant.owner == owner && grant.albumId == albumId
         && grant.viewer == request.auth.uid && grant.expiresAt > request.time
-        && notBlocked(owner,request.auth.uid);
+        && notBlocked(owner,request.auth.uid) && unrestricted(owner);
     }
     match /albums/{albumId} {
       function validAlbum(d) {
@@ -310,5 +311,9 @@ service cloud.firestore {
       allow get: if hasAccount() && isOwner(uid);
       allow list, write: if false;
     }
+    match /accountRestrictions/{uid} { allow get: if isOwner(uid); allow list, write: if false; }
+    match /moderationReviews/{document=**} { allow read, write: if false; }
+    match /moderationAudit/{document=**} { allow read, write: if false; }
+    match /privacyRequests/{uid} { allow get: if isOwner(uid); allow list, write: if false; }
   }
 }

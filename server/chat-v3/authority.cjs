@@ -78,7 +78,7 @@ function authority({auth,store,now=Date.now}){
   else validDevice(actor);
   const id=randomBytes(32).toString('hex'),challenge={id,uid:claims.uid,actor,operation,payloadHash:digest(payload),expiresAt:time+CHALLENGE_MS};
   await store.atomic(async tx=>{
-   const profile=await tx.get('users/'+claims.uid);check(profile,'Account not registered');
+   const profile=await tx.get('users/'+claims.uid);check(profile,'Account not registered');check(!await tx.get('accountRestrictions/'+claims.uid),'Account restricted');
    const path=challengePath(claims.uid),old=await tx.get(path);
    const live=(old?.challenges??[]).filter(c=>c.expiresAt>=time);
    const windowStart=Math.floor(time/60000)*60000,count=old?.windowStart===windowStart?(old.count??0):0;
@@ -97,7 +97,7 @@ function authority({auth,store,now=Date.now}){
    check(ch&&ch.uid===uid&&ch.expiresAt>=time,'Expired, unknown or consumed challenge');
    validate(ch.operation,payload);check(ch.payloadHash===digest(payload),'Challenge payload changed');
    const accountState=await tx.get(account(uid));
-   const registered=await tx.get('users/'+uid);check(registered,'Account not registered');
+   const registered=await tx.get('users/'+uid);check(registered,'Account not registered');check(!await tx.get('accountRestrictions/'+uid),'Account restricted');
    if(['first','link','revoke','requestLink','approveLink'].includes(ch.operation))recent(claims,time);
    let actor=null;
    if(['first','resolveDevice','requestLink'].includes(ch.operation)){
@@ -155,6 +155,7 @@ function authority({auth,store,now=Date.now}){
    }else if(ch.operation==='claim'){
     const target=payload.targetUid,targetDevice=payload.targetDevice;
     check(target!==uid,'Use device linking for own devices');
+    check(!await tx.get('accountRestrictions/'+target),'Recipient restricted');
     const contact=await tx.get('requests/'+payload.requestId);
     check(contact&&contact.status==='accepted'&&((contact.from===uid&&contact.to===target)||(contact.to===uid&&contact.from===target)),'Contact not accepted');
     const blockA=await tx.get('users/'+uid+'/blocks/'+target),blockB=await tx.get('users/'+target+'/blocks/'+uid);

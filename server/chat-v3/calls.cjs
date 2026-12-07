@@ -33,6 +33,7 @@ function status(c,time){
 }
 const live=(c,time)=>['ringing','accepted'].includes(status(c,time));
 async function authorized(tx,c){
+ check(!await tx.get('accountRestrictions/'+c.caller)&&!await tx.get('accountRestrictions/'+c.callee),'Contact restricted');
  const contact=await tx.get('requests/'+c.requestId);
  check(contact&&contact.status==='accepted'&&((contact.from===c.caller&&contact.to===c.callee)||(contact.to===c.caller&&contact.from===c.callee)),'Contact not accepted');
  check(!await tx.get('users/'+c.caller+'/blocks/'+c.callee)&&!await tx.get('users/'+c.callee+'/blocks/'+c.caller),'Contact blocked');

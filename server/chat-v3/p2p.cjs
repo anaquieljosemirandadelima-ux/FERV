@@ -13,6 +13,7 @@ function validate(op,p){
  else return false;return true;
 }
 async function authorized(tx,owner,viewer,requestId,sourceDevice,targetDevice){
+ check(!await tx.get('accountRestrictions/'+owner)&&!await tx.get('accountRestrictions/'+viewer),'Contact restricted');
  const r=await tx.get('requests/'+requestId);
  check(r&&r.status==='accepted'&&((r.from===owner&&r.to===viewer)||(r.from===viewer&&r.to===owner)),'Contact not accepted');
  check(!await tx.get('users/'+owner+'/blocks/'+viewer)&&!await tx.get('users/'+viewer+'/blocks/'+owner),'Contact blocked');
