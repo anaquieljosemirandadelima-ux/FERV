@@ -24,7 +24,7 @@ jobs:
           import path from 'node:path';
           const root='node_modules/@open-e2ee/signal-protocol-sdk';
           function walk(p){for(const d of fs.readdirSync(p,{withFileTypes:true})){const f=path.join(p,d.name);if(d.isDirectory())walk(f);else if(/\/local\/.*(expo|web-sqlite|store)/.test(f)&&/\.(d\.ts|js|mjs)$/.test(f)){const s=fs.readFileSync(f,'utf8');if(s.length<80000){console.log('FERV_API '+f);for(const l of s.split('\n'))if(/delete|destroy|clear|wipe|SecureStore|keychain|databaseName|indexedDB|close\(/i.test(l))console.log(l.slice(0,500));}}}}
-          for(const name of ['expo','web-sqlite','node'])for(const file of ['index.d.ts','maintenance.d.ts','maintenance.js']){
-            const p=path.join(root,'dist/local/store',name,file);if(fs.existsSync(p)){console.log('FERV_RESET_API '+name+'/'+file);console.log(fs.readFileSync(p,'utf8').slice(0,18000));}
+          for(const name of ['expo','web-sqlite','node'])for(const file of ['index.d.ts','adapter.d.ts','adapter.js']){
+            const p=path.join(root,'dist/local/store',name,file);if(!fs.existsSync(p))throw Error('Missing SDK source: '+name+'/'+file);const s=fs.readFileSync(p,'utf8');console.log('FERV_RESET_API '+name+'/'+file);if(file.endsWith('.d.ts'))console.log(s);else{const lines=s.split('\n');const at=lines.findIndex(l=>/function reset(Expo|WebSqlite|Node)Store/.test(l));if(at<0)throw Error('Reset implementation missing: '+name);console.log(lines.slice(Math.max(0,at-12),at+65).join('\n'));}
           }
           JS
