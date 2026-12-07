@@ -62,7 +62,7 @@ export default function Perfil() {
         <GhostButton title={'Bloqueados ('+blocks.ids.length+')'} onPress={()=>setShowBlocks(v=>!v)}/>
         {showBlocks?<View style={{gap:8}}><Feedback loading={blocks.loading} error={blocks.error}/>{blocks.ids.map(id=><View key={id} style={{gap:6}}><Text style={T.small} numberOfLines={1}>Conta {id.slice(0,10)}…</Text><GhostButton title="Desbloquear" onPress={()=>{void setPrivateItem('blocks',user.uid,id,false).catch(e=>setErr(friendlyError(e)));}}/></View>)}</View>:null}
         {err && <Text style={[T.small, { color: C.danger }]}>{err}</Text>}
-        <GhostButton title="Sair" danger onPress={() => { void (async()=>{await disablePush(user.uid);await updatePresence(user.uid,false).catch(()=>{});await signOut();})().catch(e=>setErr(friendlyError(e))); }} />
+        <GhostButton title="Sair" danger onPress={() => { void (async()=>{await Promise.race([disablePush(user.uid).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,18000))]);await Promise.race([updatePresence(user.uid,false).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,1500))]);await signOut();})().catch(e=>setErr(friendlyError(e))); }} />
       </ScrollView>
     </Screen>
   );

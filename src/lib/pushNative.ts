@@ -25,8 +25,16 @@ export async function enablePush(uid:string,requestPermission=true){
  await post('register',{token,enabled:true});await AsyncStorage.multiSet([[pref(uid),'true'],[tokenKey(uid),token],[syncedKey(uid),String(Date.now())]]);
 }
 export async function disablePush(uid:string){
- const token=await AsyncStorage.getItem(tokenKey(uid));if(token)await post('register',{token,enabled:false});
- await AsyncStorage.multiRemove([pref(uid),tokenKey(uid),syncedKey(uid)]);await Notifications.dismissAllNotificationsAsync().catch(()=>{});
+ const token=await AsyncStorage.getItem(tokenKey(uid));
+ // Turn off local refresh before unregistering to avoid token-rotation races.
+ await AsyncStorage.removeItem(pref(uid));
+ let server=!token,local=!token;
+ if(token){try{await post('register',{token,enabled:false});server=true;}catch{}
+  try{await Promise.race([Notifications.unregisterForNotificationsAsync(),new Promise<never>((_,reject)=>setTimeout(()=>reject(Error('Tempo limite')),3000))]);local=true;}catch{}
+ }
+ if(server||local)await AsyncStorage.multiRemove([tokenKey(uid),syncedKey(uid)]);
+ await Notifications.dismissAllNotificationsAsync().catch(()=>{});await Notifications.clearLastNotificationResponseAsync().catch(()=>{});
+ if(!server&&!local)throw Error('Não foi possível revogar o token remoto. Tente novamente com conexão.');
 }
 export async function notifySocial(kind:'like'|'request'|'accepted',id:string){
  if(!chatV3Enabled||!chatV3Url)return;
