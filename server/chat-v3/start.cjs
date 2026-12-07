@@ -16,10 +16,10 @@ const credential=raw?cert(JSON.parse(raw)):applicationDefault();
 const app=initializeApp({credential,projectId});
 const origins=(process.env.FERV_CHAT_V3_ALLOWED_ORIGINS??'').split(',').map(s=>s.trim()).filter(Boolean);
 if(origins.some(x=>!x.startsWith('https://')||new URL(x).origin!==x))throw new Error('Only exact HTTPS origins are allowed');
-const handle=createAdminHandler({auth:getAuth(app),db:getFirestore(app),messaging:getMessaging(app),enabled,allowedOrigins:origins});
+const handle=createAdminHandler({auth:getAuth(app),db:getFirestore(app),messaging:getMessaging(app),enabled,allowedOrigins:origins,deletionEnabled:process.env.FERV_ACCOUNT_DELETION_ENABLED==='true'});
 const port=Number(process.env.PORT??8080);
 http.createServer(handle).listen(port,'0.0.0.0',()=>console.log('FERV chat service listening'));
 
 // Best-effort durable outbox retry while the approved Node host is running.
 // FCM itself delivers notification payloads while Android is backgrounded.
-let draining=false;setInterval(()=>{if(draining)return;draining=true;void Promise.allSettled([handle.drainPush(),handle.drainCalls()]).finally(()=>{draining=false;});},60000).unref();
+let draining=false;setInterval(()=>{if(draining)return;draining=true;void Promise.allSettled([handle.drainPush(),handle.drainCalls(),handle.drainDeletion()]).finally(()=>{draining=false;});},60000).unref();

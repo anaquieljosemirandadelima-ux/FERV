@@ -107,7 +107,7 @@ service cloud.firestore {
         && !existsAfter(/databases/$(database)/documents/requests/$(request.resource.data.to + ':' + request.auth.uid));
       allow update: if hasAccount() && resource.data.to == request.auth.uid
         && resource.data.status == 'pending'
-        && notBlocked(resource.data.from,resource.data.to)
+        && notBlocked(resource.data.from,resource.data.to) && unrestricted(resource.data.from) && unrestricted(resource.data.to)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])
         && request.resource.data.status in ['accepted','declined']
         && request.resource.data.updatedAt == request.time;
@@ -119,7 +119,7 @@ service cloud.firestore {
       allow get: if isOwner(uid);
       allow list: if isOwner(uid) && request.query.limit <= 100;
       allow create: if isOwner(uid) && hasAccount() && uid != other
-        && exists(/databases/$(database)/documents/users/$(other))
+        && unrestricted(other) && exists(/databases/$(database)/documents/users/$(other))
         && request.resource.data.keys().hasOnly(['createdAt'])
         && request.resource.data.createdAt == request.time;
       allow update: if false;

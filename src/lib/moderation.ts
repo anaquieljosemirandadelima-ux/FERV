@@ -14,4 +14,4 @@ async function post<T>(path:string,body:object){
 export const listReports=(after:string|null)=>post<{rows:ReportRow[];next:string|null}>('/moderation/list',{after});
 export const reviewReport=(reportId:string,decision:'dismiss'|'suspend'|'reinstate',note:string)=>post('/moderation/review',{reportId,decision,note});
 export const listPrivacy=(after:string|null)=>post<{rows:PrivacyRow[];next:string|null}>('/moderation/privacy',{after});
-export const requestDeletion=()=>post<{status:'pending'}>('/privacy/delete-request',{confirm:'EXCLUIR'});
+export const requestDeletion=()=>post<{status:'pending'|'completed'}>('/privacy/delete-request',{confirm:'EXCLUIR'});

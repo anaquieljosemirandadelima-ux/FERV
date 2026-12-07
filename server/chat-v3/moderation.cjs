@@ -54,9 +54,9 @@ function moderation({auth,db,now=Date.now}){
   return db.runTransaction(async tx=>{
    const account=await tx.get(db.doc('users/'+uid)),profile=db.doc('profiles/'+uid),pr=await tx.get(profile),restriction=db.doc('accountRestrictions/'+uid),old=await tx.get(restriction),request=db.doc('privacyRequests/'+uid),pending=await tx.get(request);
    check(account.exists,'Account unavailable');
-   if(pending.exists)return {status:'pending'};
+   if(pending.exists){const v=pending.data();if(v.state==='pending'&&!v.confirmed)tx.set(request,{...v,confirmed:true,nextAttemptAt:time,step:0});return {status:v.state==='completed'?'completed':'pending'};}
    // Suspended accounts can also request deletion; keep the existing suspension.
-   tx.create(request,{uid,state:'pending',createdAt:time});
+   tx.create(request,{uid,state:'pending',confirmed:true,createdAt:time,nextAttemptAt:time,step:0});
    if(!old.exists)tx.create(restriction,{kind:'deletion_requested',createdAt:time});
    if(pr.exists)tx.update(profile,{visible:false});tx.delete(db.doc('discoveries/'+uid));tx.delete(db.doc('presence/'+uid));
    return {status:'pending'};
