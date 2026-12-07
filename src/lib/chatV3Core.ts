@@ -2,6 +2,7 @@ import {createSignalProtocolClient,ProtocolAddress,type Ciphertext,type PreKeyBu
 import {createCompositeIdentityV1,generateEcSignedPreKey,generateEcOneTimePreKeys,generateKyberLastResortPreKey,generateKemOneTimePreKeys} from '@open-e2ee/signal-protocol-sdk/keys';
 import {type createChatV3Transport,canonical,type Json,type RemoteDevice} from './chatV3Transport';
 import {hex} from './chatCrypto';
+import {bytesToBase64} from '@open-e2ee/signal-protocol-sdk/encoding';
 const address=(id:string)=>ProtocolAddress.create('ferv-'+id,1);
 const prefix=(requestId:string)=>'ferv.v3.message.'+encodeURIComponent(requestId)+'.';
 const key=(requestId:string,from:string,id:string)=>prefix(requestId)+from+'.'+id;
@@ -162,8 +163,8 @@ export class ChatV3Runtime{
    if(e.senderUid!==peer||e.requestId!==requestId||e.senderProtocolDevice!==1)throw new Error('Origem da mensagem inválida.');
    const remote=devices.find(d=>d.deviceId===e.senderDevice);
    if(!remote||!await this.verified(peer,remote))continue;
-   const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:e.ciphertext,timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
-   if(outcome.kind!=='processed')continue;
+   const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:bytesToBase64(Uint8Array.from(e.ciphertext,c=>c.charCodeAt(0))),timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
+   if(outcome.kind!=='processed')throw new Error('Mensagem não processada: '+outcome.kind+('reason' in outcome?' ('+outcome.reason+')':''));
    const payload=JSON.parse(outcome.plaintext);
    if(payload.v!==3||payload.id!==e.messageId||payload.requestId!==requestId||payload.from!==peer||payload.to!==this.uid||payload.fromDevice!==e.senderDevice||payload.toDevice!==this.actor||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>MAX_TEXT)throw new Error('Contexto autenticado inválido.');
    // SDK keeps decrypted receive work atomically with the ratchet until
