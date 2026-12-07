@@ -1,0 +1,38 @@
+name: FERV - prebuild Android nativo
+on:
+  push:
+    branches: [ferv-integracao]
+    paths: ['.github/workflows/ferv-native-prebuild.yml','app.json','package-lock.json']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Generate Android project with native modules
+        run: npx expo prebuild --platform android --no-install --clean
+      - name: Verify native FCM, SQLCipher and Android application ID
+        run: |
+          test -f android/app/google-services.json
+          grep -q 'com.fervo.app' android/app/build.gradle
+          grep -q 'expo.sqlite.useSQLCipher=true' android/gradle.properties
+          grep -q 'google-services' android/app/build.gradle
+          echo 'PASS: Android prebuild with Google Services, SQLCipher and application ID.'
+      - name: Resolve native autolinking
+        run: |
+          npx expo-modules-autolinking react-native-config --platform android > "$RUNNER_TEMP/autolinking.json"
+          node - <<'JS'
+          const a=require(process.env.RUNNER_TEMP+'/autolinking.json');
+          if(!a.dependencies?.['react-native-webrtc']?.platforms?.android)throw Error('WebRTC native autolink unavailable');
+          console.log('PASS: native WebRTC autolinking.');
+          JS
