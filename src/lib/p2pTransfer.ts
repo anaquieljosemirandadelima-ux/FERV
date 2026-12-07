@@ -10,8 +10,8 @@ async function until(test:()=>boolean,signal:AbortSignal,deadline:number,ms=100)
 async function gather(peer:Peer,signal:AbortSignal,deadline:number){
  await until(()=>peer.connection.iceGatheringState==='complete',signal,Math.min(deadline,Date.now()+18000));const s=peer.connection.localDescription?.sdp;if(!s)throw Error('Sinalização indisponível.');return s;
 }
-export async function sendDirect(rt:ChatV3Runtime,requestId:string,peerUid:string,media:MediaPointer,signal:AbortSignal,progress:(v:number)=>void){
- const peer=newPeer(),pc=peer.connection,deadline=Date.now()+DEADLINE;
+export async function sendDirect(rt:ChatV3Runtime,requestId:string,peerUid:string,media:MediaPointer,signal:AbortSignal,progress:(v:number)=>void,peerFactory:()=>Peer=newPeer){
+ const peer=peerFactory(),pc=peer.connection,deadline=Date.now()+DEADLINE;
  const channel=pc.createDataChannel('ferv-encrypted-file');let ack=false,failed=false,offered=false;
  const onMessage=(e:any)=>{if(e.data==='ferv-complete:'+media.digest)ack=true;};
  const onError=()=>{failed=true;};channel.addEventListener('message',onMessage);channel.addEventListener('error',onError);

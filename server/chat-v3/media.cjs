@@ -25,22 +25,25 @@ async function contact(tx,owner,other,requestId){
  check(!await tx.get('users/'+owner+'/blocks/'+other)&&!await tx.get('users/'+other+'/blocks/'+owner),'Contact blocked');
 }
 async function album(tx,owner,viewer,albumId,time){
- if(!albumId)return;
- if(viewer===null){const a=await tx.get('albums/'+albumId);check(a&&a.owner===owner&&!a.archived,'Album unavailable');return;}
+ if(!albumId)return null;
+ if(viewer===null){const a=await tx.get('albums/'+albumId);check(a&&a.owner===owner&&!a.archived,'Album unavailable');return null;}
  const a=await tx.get('albums/'+albumId),g=await tx.get('albumShares/'+owner+':'+albumId+':'+viewer);
- check(a&&a.owner===owner&&!a.archived&&g&&g.owner===owner&&g.viewer===viewer&&g.albumId===albumId&&g.expiresAt?.toMillis?.()>time,'Album access unavailable');
+ check(a&&a.owner===owner&&!a.archived&&g&&g.owner===owner&&g.viewer===viewer&&g.albumId===albumId&&g.expiresAt?.toMillis?.()>time,'Album access unavailable');return g.expiresAt.toMillis();
 }
 async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
  const owner=p.owner??actorUid,ref=path(owner,p.mediaId),m=await tx.get(ref);
  if(op==='mediaBegin'){
-  if(p.targetUid!==null)await contact(tx,actorUid,p.targetUid,p.requestId);await album(tx,actorUid,p.targetUid,p.albumId,time);
+  if(p.targetUid!==null)await contact(tx,actorUid,p.targetUid,p.requestId);const grantExpiry=await album(tx,actorUid,p.targetUid,p.albumId,time);
   for(const d of p.targetDevices){const remote=await tx.get('chatV3Accounts/'+p.targetUid+'/devices/'+d);check(remote?.active===true,'Recipient revoked');}
   if(m){check(m.actor===actorId&&m.digest===p.digest&&m.bytes===p.bytes&&m.requestId===p.requestId&&m.targetUid===p.targetUid&&JSON.stringify(m.targetDevices)===JSON.stringify(p.targetDevices)&&m.albumId===p.albumId,'Media ID collision');return {chunks:m.chunks};}
-  const q=await tx.get(quota(owner)),used=q?.used??0;
-  check(used+p.bytes<=MAX_TOTAL,'Media storage quota reached');
-  const chunks=Math.ceil(p.bytes/CHUNK);
-  tx.set(quota(owner),{used:used+p.bytes});
-  tx.create(ref,{...p,owner,actor:actorId,chunks,received:[],complete:false,createdAt:time,expiresAt:time+TTL});
+  const q=await tx.get(quota(owner)),items=q?.items??[],expired=items.filter(x=>x.expiresAt!==null&&x.expiresAt<=time).slice(0,5);
+  const keep=items.filter(x=>!expired.some(e=>e.id===x.id));
+  const used=Math.max(0,(q?.used??0)-expired.reduce((n,x)=>n+x.bytes,0));
+  check(used+p.bytes<=MAX_TOTAL&&keep.length<100,'Media storage quota reached');
+  const chunks=Math.ceil(p.bytes/CHUNK),expiresAt=p.targetUid===null?null:(grantExpiry??time+TTL);
+  for(const e of expired){const old=path(owner,e.id);for(let i=0;i<e.chunks;i++)tx.delete(old+'/chunks/'+i);tx.delete(old);}
+  tx.set(quota(owner),{used:used+p.bytes,items:[...keep,{id:p.mediaId,bytes:p.bytes,chunks,expiresAt}]});
+  tx.create(ref,{...p,owner,actor:actorId,chunks,received:[],complete:false,createdAt:time,expiresAt});
   return {chunks};
  }
  check(m,'Media unavailable');
@@ -48,10 +51,10 @@ async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
   check(owner===actorUid&&m.actor===actorId,'Media owner required');
   const q=await tx.get(quota(owner));
   for(let i=0;i<m.chunks;i++)tx.delete(ref+'/chunks/'+i);
-  tx.delete(ref);tx.set(quota(owner),{used:Math.max(0,(q?.used??0)-m.bytes)});return {removed:true};
+  tx.delete(ref);tx.set(quota(owner),{used:Math.max(0,(q?.used??0)-m.bytes),items:(q?.items??[]).filter(x=>x.id!==p.mediaId)});return {removed:true};
  }
  if(op==='mediaPut'||op==='mediaCommit'){
-  check(m.actor===actorId&&m.owner===actorUid&&m.expiresAt>time,'Media upload unavailable');
+  check(m.actor===actorId&&m.owner===actorUid&&(m.expiresAt===null||m.expiresAt>time),'Media upload unavailable');
   if(m.targetUid!==null)await contact(tx,owner,m.targetUid,m.requestId);await album(tx,owner,m.targetUid,m.albumId,time);
   if(op==='mediaPut'){
    const bytes=decode(p.chunk);check(p.index<m.chunks&&bytes.length===Math.min(CHUNK,m.bytes-p.index*CHUNK),'Invalid chunk size');
@@ -62,7 +65,7 @@ async function execute({tx,uid:actorUid,actorId,operation:op,payload:p,time}){
   check(m.received.length===m.chunks,'Upload incomplete');
   if(!m.complete)tx.set(ref,{...m,complete:true});return {complete:true};
  }
- check(m.complete&&m.expiresAt>time,'Media expired or incomplete');
+ check(m.complete&&(m.expiresAt===null||m.expiresAt>time),'Media expired or incomplete');
  if(owner!==actorUid){check(m.targetUid===actorUid&&m.targetDevices.includes(actorId),'Media access denied');await contact(tx,owner,actorUid,m.requestId);await album(tx,owner,actorUid,m.albumId,time);}
  else {check(m.actor===actorId,'Media belongs to a different device');if(m.albumId)await album(tx,owner,null,m.albumId,time);}
  if(op==='mediaInfo')return {bytes:m.bytes,chunks:m.chunks,digest:m.digest,expiresAt:m.expiresAt};

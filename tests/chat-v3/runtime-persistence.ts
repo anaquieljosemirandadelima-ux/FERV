@@ -72,11 +72,15 @@ try{
  await a.removeMedia(media.media!);
  await assert.rejects(b.downloadMedia(incoming.media));
  data.set('albums/al1',{owner:'alice',archived:false});data.set('albumShares/alice:al1:bob',{owner:'alice',viewer:'bob',albumId:'al1',expiresAt:{toMillis:()=>Date.now()+3600000}});
+ const ownMedia=await a.albumUpload('al1',{data:raw,name:'meu.png',mime:'image/png'});assert.deepEqual(await a.downloadMedia(ownMedia),raw);assert.equal((await a.albumItems('al1'))[0].mediaId,ownMedia.mediaId);
+ await assert.rejects(b.downloadMedia(ownMedia));
  const shared=await a.sendMedia(requestId,'bob',{data:raw,name:'privado.png',mime:'image/png'},'al1');
  assert.equal(shared.status,'sent',shared.error);await b.receive(requestId,'alice');
  const privateMedia=(await b.history(requestId)).find(x=>x.id===shared.id)?.media;
  assert.ok(privateMedia);assert.deepEqual(await b.downloadMedia(privateMedia),raw);
  data.delete('albumShares/alice:al1:bob');await assert.rejects(b.downloadMedia(privateMedia));
+ const direct=await a.directMedia(requestId,'bob',{data:raw,name:'direto.png',mime:'image/png'});assert.equal(direct.status,'sent',direct.error);await b.receive(requestId,'alice');const pointer=(await b.history(requestId)).find(x=>x.id===direct.id)?.media;assert.ok(pointer);assert.equal(pointer.transport,'p2p');
+ await a.p2pOffer(requestId,'bob',direct.media!,'v=0\r\no=test-offer');const signal=await b.p2pRead(pointer);assert.equal(signal.sourceDevice,a.deviceId);await b.p2pAnswer(pointer,'v=0\r\no=test-answer');assert.ok((await a.p2pRead(direct.media!)).answer);await b.persistDirect(pointer,await a.directData(direct.media!));assert.deepEqual(await b.downloadMedia(pointer),raw);await a.p2pClose(direct.media!);await assert.rejects(b.p2pRead(pointer));
  const linked=await party('bob','b2');
  const resolve=await linked.resolve();assert.equal(resolve.deviceId,null);assert.equal(resolve.registered,true);
  await linked.requestLink();await b.approveLink(linked.publicKey);await linked.resolve();await linked.maintain();

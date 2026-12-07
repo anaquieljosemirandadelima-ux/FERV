@@ -17,7 +17,7 @@ async function read(uri:string,name:string,mime:string,size?:number,webFile?:Blo
  if(!bytes.length||bytes.length>MEDIA_MAX)throw new Error('Arquivo vazio ou maior que 2 MB.');
  return {name:cleanName(name),mime:mediaMime(mime),data:bytes};
 }
-export const readRecording=(uri:string)=>read(uri,'mensagem-de-voz.m4a','audio/mp4');
+export const readRecording=(uri:string)=>read(uri,Platform.OS==='web'?'mensagem-de-voz.webm':'mensagem-de-voz.m4a',Platform.OS==='web'?'audio/webm':'audio/mp4');
 export async function pickMedia(kind:'camera'|'gallery'|'file'):Promise<PickedMedia|null>{
  if(kind==='file'){
   const result=await Documents.getDocumentAsync({type:'*/*',multiple:false,copyToCacheDirectory:true});
