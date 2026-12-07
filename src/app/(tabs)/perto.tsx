@@ -27,7 +27,8 @@ export default function Perto(){
  const filtered=results.slice(0,page);
  return <SocialScreen title="Perto" icon="pin">
  <Notice>Ative para encontrar pessoas na sua região. Somente a área aproximada é compartilhada com contas cadastradas; nunca enviamos coordenadas exatas. O GPS é atualizado automaticamente com o app aberto.</Notice>
- <PrimaryButton title={hash?'Atualizar localização':'Ativar descoberta'} loading={discovery.busy} disabled={!profile?.visible||discovery.loading} onPress={()=>void discovery.locate()}/>
+ <PrimaryButton title={hash?'Atualizar localização':'Ativar descoberta'} loading={discovery.busy} disabled={!profile?.visible||discovery.loading||discovery.pendingHide} onPress={()=>void discovery.locate()}/>
+ {discovery.pendingHide?<><Notice>A desativação ainda não foi confirmada pelo servidor. O GPS automático está interrompido.</Notice><GhostButton title="Concluir desativação" onPress={()=>void discovery.hide()}/></>:null}
  {discovery.error&&Platform.OS!=='web'?<GhostButton title="Configurações de localização" onPress={discovery.settings}/>:null}
  {hash?<><GhostButton title="Desativar descoberta" onPress={()=>void discovery.hide()}/><Field label="Buscar pelo nome" value={filters.name} onChangeText={name=>change({name})}/><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}>{RADII.map(km=><Chip key={km} label={km+' km'} on={radius===km} onPress={()=>setRadius(km)}/>)}<Chip label="Filtros" on={showFilters} onPress={()=>setShowFilters(v=>!v)}/></View>
  {showFilters?<View style={{gap:10}}>
@@ -40,7 +41,7 @@ export default function Perto(){
  </View>:null}
  <Text style={T.small}>{results.length} perfil(is) encontrado(s) nesta consulta • distância aproximada</Text></>:null}
  <Feedback loading={loading||discovery.loading||blocks.loading} error={discovery.error||error||likes.error||requests.error||favorites.error||blocks.error} retry={()=>{if(discovery.error)discovery.retry();else refresh(v=>v+1);}}/>
- {!hash&&!discovery.loading&&!discovery.error?<Empty icon="pin" text={profile?.visible?'Descoberta desativada':'Perfil oculto'} detail={profile?.visible?'Ative para encontrar pessoas reais na sua região.':'Ative a visibilidade do perfil para usar a descoberta.'}/>:null}
+ {!hash&&!discovery.loading&&!discovery.error&&!discovery.pendingHide?<Empty icon="pin" text={profile?.visible?'Descoberta desativada':'Perfil oculto'} detail={profile?.visible?'Ative para encontrar pessoas reais na sua região.':'Ative a visibilidade do perfil para usar a descoberta.'}/>:null}
  {hash&&!loading&&!discovery.loading&&!error&&!blocks.loading&&!blocks.error&&!results.length?<Empty icon="users" text="Nenhum perfil encontrado" detail="Amplie o raio ou ajuste os filtros."/>:null}
  {filtered.map(({uid:id,profile,km})=>{const liked=likes.sent.some(x=>x.to===id);const req=requests.sent.find(x=>x.to===id)||requests.received.find(x=>x.from===id);return <PersonCard key={id} profile={profile} detail={coarseDistance(km)}><View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}><Chip label={liked?'Curtido':'Curtir'} on={liked} onPress={()=>void act(()=>liked?removeLike(uid,id):sendLike(uid,id))}/>{req?<Text style={T.small}>{req.status==='pending'?'Solicitação pendente':req.status==='accepted'?'Solicitação aceita':'Solicitação recusada'}</Text>:<Chip label="Solicitar conversa" on={false} onPress={()=>void act(()=>sendRequest(uid,id))}/>}</View><PersonActions uid={uid} other={id} favorite={favorites.ids.includes(id)} onBlocked={()=>setRows(old=>old.filter(x=>x.uid!==id))}/></PersonCard>;})}
  {results.length>page?<GhostButton title="Mostrar mais pessoas" onPress={()=>setPage(v=>v+20)}/>:null}

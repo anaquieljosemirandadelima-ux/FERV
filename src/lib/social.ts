@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, endAt, getDoc, getDocs, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, startAfter, updateDoc, where, writeBatch, type Timestamp, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
+import { collection, deleteDoc, doc, endAt, getDoc, getDocFromServer, getDocsFromServer, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, startAfter, updateDoc, where, writeBatch, type Timestamp, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
 import { geohashForLocation } from 'geofire-common';
 import { db } from './firebase';
 import { cellCenter, distanceKm, queryBounds, type LatLng } from './geo';
@@ -20,7 +20,7 @@ export async function readProfile(uid:string) {
   const s=await getDoc(doc(db(),'profiles',uid));return s.exists()?s.data() as PublicProfile:null;
 }
 export async function readDiscovery(uid:string) {
-  const s=await getDoc(doc(db(),'discoveries',uid));const h=s.data()?.geohash;
+  const s=await getDocFromServer(doc(db(),'discoveries',uid));const h=s.data()?.geohash;
   return typeof h==='string'&&HASH.test(h)?h:null;
 }
 export async function enableDiscovery(uid:string,pos:LatLng) {
@@ -40,7 +40,7 @@ export async function findNearby(uid:string,hash:string,radius:number):Promise<N
     for(let page=0;page<3;page++){
       const base=collection(db(),'discoveries');
       const q=cursor?query(base,orderBy('geohash'),startAfter(cursor),endAt(b),limit(100)):query(base,orderBy('geohash'),startAt(a),endAt(b),limit(100));
-      const snap=await getDocs(q);docs.push(...snap.docs);
+      const snap=await getDocsFromServer(q);docs.push(...snap.docs);
       if(snap.size<100)break;cursor=snap.docs[snap.docs.length-1];
     }
     return docs;
@@ -56,7 +56,7 @@ export async function findNearby(uid:string,hash:string,radius:number):Promise<N
   const sorted=[...candidates].sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0])).slice(0,300);
   for(let i=0;i<sorted.length&&rows.length<MAX_RESULTS;i+=20){
   const batch=await Promise.all(sorted.slice(i,i+20).map(async([id,km])=>{
-    try{const profile=await readProfile(id);return profile?.visible?{uid:id,profile,km}:null;}
+    try{const snap=await getDocFromServer(doc(db(),'profiles',id));const profile=snap.exists()?snap.data() as PublicProfile:null;return profile?.visible?{uid:id,profile,km}:null;}
     catch(e){if((e as {code?:string}).code==='permission-denied')return null;throw e;}
   }));
   rows.push(...batch.filter((row):row is Nearby=>row!==null));
