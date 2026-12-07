@@ -251,15 +251,19 @@ export class ChatV3Runtime{
   row.status='sent';delete row.copies;delete row.error;delete row.targetDevices;await this.save(row);
  }
  receive(requestId:string,peer:string){return this.exclusive(async()=>{
-  const client=this.requireClient(),devices=await this.peerDevicesInternal(peer,requestId);
+  const client=this.requireClient();
   const {items}=await this.call<{items:{messageId:string}[]}>('listInbox',{requestId});
+  // Device list is read after the inbox: every listed envelope came from a device registered before it was sent.
+  const devices=await this.peerDevicesInternal(peer,requestId);
   for(const item of items){
    const prior=await this.get(requestId,peer,item.messageId);
    if(prior?.from===peer&&prior.requestId===requestId){await client.completeReceive(item.messageId);await this.call('ackEnvelope',{messageId:item.messageId});continue;}
    const e=await this.call<Incoming>('readEnvelope',{messageId:item.messageId});
    if(e.senderUid!==peer||e.requestId!==requestId||e.senderProtocolDevice!==1)throw new Error('Origem da mensagem inválida.');
    const remote=devices.find(d=>d.deviceId===e.senderDevice);
-   if(!remote||!await this.verified(peer,remote))continue;
+   // Revoked device: the envelope can never be processed. Drop it so it does not block the 100-item window or the inbox quota.
+   if(!remote){await this.call('ackEnvelope',{messageId:e.messageId});continue;}
+   if(!await this.verified(peer,remote))continue;
    const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:bytesToBase64(Uint8Array.from(e.ciphertext,c=>c.charCodeAt(0))),timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
    if(outcome.kind!=='processed')throw new Error('Mensagem não processada: '+outcome.kind+('reason' in outcome?' ('+outcome.reason+')':''));
    const payload=JSON.parse(outcome.plaintext);

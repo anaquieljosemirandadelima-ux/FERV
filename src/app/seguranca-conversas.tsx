@@ -1,3 +1,4 @@
+import {chatV3Enabled} from '@/lib/chatV3Enabled';
 import {useEffect,useRef,useState} from 'react';
 import {AppState,ScrollView,Text,View} from 'react-native';
 import {useRouter} from 'expo-router';
@@ -21,6 +22,7 @@ export default function SegurancaConversas(){
  return <Screen edges={['top','bottom']}><BackHeader title="Segurança das conversas" onBack={()=>router.canGoBack()?router.back():router.replace('/(tabs)/perfil')}/>
  <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding:20,gap:14}}>
  <Text style={T.sheetTitle}>Recuperação da chave</Text>
+ {chatV3Enabled?<Notice>Este código recupera apenas as conversas antigas (versão anterior do chat). As conversas atuais ficam presas a este aparelho: se você limpar os dados do navegador, desinstalar o app ou trocar de aparelho, elas não podem ser recuperadas com este código.</Notice>:null}
  <Notice>O código é a chave privada da sua conta. Quem tiver acesso a ele poderá ler mensagens criptografadas se também obtiver os envelopes. Não envie por chat, e-mail ou print. Guarde em um gerenciador de senhas confiável ou local físico seguro. O FERV não guarda cópia.</Notice>
  {confirm?<PrimaryButton title="Exibir código privado" loading={busy} onPress={()=>void act('export')}/>:<GhostButton title="Gerar cópia de recuperação" onPress={()=>setConfirm(true)}/>}
  {code?<View style={{padding:14,gap:10,backgroundColor:C.field,borderRadius:12}}><Text style={T.label}>Código privado (não compartilhe)</Text><Text style={T.body}>{code}</Text><GhostButton title="Ocultar código" onPress={()=>{setCode('');setConfirm(false);}}/></View>:null}
