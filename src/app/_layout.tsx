@@ -32,8 +32,20 @@ function Gate() {
   useEffect(()=>{let live=true;setLocalReady(false);setLocalError(false);void resumeLocalDeletions().then(()=>{if(live)setLocalReady(true);}).catch(()=>{if(live)setLocalError(true);});return()=>{live=false;};},[localRetry]);
   const [exiting,setExiting]=useState(false),[deleteConfirm,setDeleteConfirm]=useState(''),[showDelete,setShowDelete]=useState(false);
   const path = usePathname(),reduced=useReducedMotion();
-  const [restriction,setRestriction]=useState<Restriction|null>(null),[restrictionChecked,setRestrictionChecked]=useState(false),[restrictionError,setRestrictionError]=useState(false),[restrictionRetry,setRestrictionRetry]=useState(0);
-  useEffect(()=>{setRestriction(null);setRestrictionChecked(false);setRestrictionError(false);if(!chatV3Enabled||status!=='ready'||!user?.uid)return;return onSnapshot(doc(db(),'accountRestrictions',user.uid),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache){setRestriction(s.exists()?s.data() as Restriction:null);setRestrictionChecked(true);setRestrictionError(false);}},()=>{setRestrictionChecked(false);setRestrictionError(true);});},[status,user?.uid,restrictionRetry]);
+  const [restrictionState,setRestrictionState]=useState<{uid:string;retry:number;restriction:Restriction|null;error:boolean}|null>(null),[restrictionRetry,setRestrictionRetry]=useState(0);
+  const uid=user?.uid;
+  // A previous user's successful check must never authorize the next user.
+  const currentRestriction=restrictionState?.uid===uid&&restrictionState?.retry===restrictionRetry?restrictionState:null;
+  const restriction=currentRestriction?.restriction??null,restrictionChecked=!!currentRestriction&&!currentRestriction.error,restrictionError=!!currentRestriction?.error;
+  useEffect(()=>{
+   setRestrictionState(null);setExitError(null);setDeleteConfirm('');setShowDelete(false);
+   if(!chatV3Enabled||status!=='ready'||!uid)return;
+   let live=true;
+   const stop=onSnapshot(doc(db(),'accountRestrictions',uid),{includeMetadataChanges:true},s=>{
+    if(live&&!s.metadata.fromCache)setRestrictionState({uid,retry:restrictionRetry,restriction:s.exists()?s.data() as Restriction:null,error:false});
+   },()=>{if(live)setRestrictionState({uid,retry:restrictionRetry,restriction:null,error:true});});
+   return()=>{live=false;stop();};
+  },[status,uid,restrictionRetry]);
   const sensitive=path.startsWith('/chat/')||path.startsWith('/album/')||path==='/seguranca-conversas'||path==='/privacidade'||path==='/moderacao';
   const devPreview = __DEV__ && path.startsWith('/dev');
 

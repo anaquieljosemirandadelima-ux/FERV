@@ -24,6 +24,8 @@ jobs:
       EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || vars.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID || '195023671382' }}
       EXPO_PUBLIC_FIREBASE_APP_ID: ${{ secrets.EXPO_PUBLIC_FIREBASE_APP_ID || vars.EXPO_PUBLIC_FIREBASE_APP_ID || '1:195023671382:web:3e89c7c375e375ebc02bf7' }}
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${{ secrets.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID || vars.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID }}
+      EXPO_PUBLIC_FERV_CHAT_V3_ENABLED: ${{ vars.EXPO_PUBLIC_FERV_CHAT_V3_ENABLED }}
+      EXPO_PUBLIC_FERV_CHAT_V3_URL: ${{ vars.EXPO_PUBLIC_FERV_CHAT_V3_URL }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -36,6 +38,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Verify secure production backend before signing
+        run: node scripts/verify-release.cjs --probe
       - name: Validate Firebase configuration against permanent Android signing key
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -94,6 +98,8 @@ jobs:
         run: npm test -- --runInBand
       - name: TypeScript check
         run: npm run typecheck
+      - name: Security audit (no high or critical runtime vulnerabilities)
+        run: npm audit --omit=dev --audit-level=high
       - name: Generate Android icon from official FERV logo
         run: |
           if ! command -v rsvg-convert >/dev/null; then
@@ -158,10 +164,15 @@ jobs:
           grep -q "application-label:'FERV'" apk/badging.txt
           grep -q "native-code:.*arm64-v8a" apk/badging.txt
           unzip -tq apk/FERV.apk
-          sha256sum apk/FERV.apk
+          (cd apk && sha256sum FERV.apk > SHA256SUMS.txt)
+          cat apk/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: FERV-APK
-          path: apk/FERV.apk
+          path: |
+            apk/FERV.apk
+            apk/signing.txt
+            apk/badging.txt
+            apk/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7

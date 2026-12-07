@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import {OperationalNotices,type NoticeKind} from '@/components/OperationalNotices';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '@/context/AuthProvider';
 import { Field, GhostButton, Notice, PrimaryButton, Screen } from '@/components/ui';
@@ -15,6 +16,7 @@ export default function Cadastro() {
   const [name, setName] = useState((user?.displayName ?? '').slice(0,LIMITS.name));
   const [birth, setBirth] = useState('');
   const [agree, setAgree] = useState(false);
+  const [notice,setNotice]=useState<NoticeKind|null>(null);
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,9 +53,10 @@ export default function Cadastro() {
           <Field label="Data de nascimento" placeholder="DD/MM/AAAA" value={birth} keyboardType="number-pad" maxLength={10}
             onChangeText={(t) => setBirth(maskBirthDate(t))} onBlur={() => setTouched(true)} error={birthError}
             hint="Não aparece para ninguém. No perfil mostramos só a idade." />
+          <View style={{flexDirection:'row',flexWrap:'wrap',gap:8}}><GhostButton title="Condições de uso" onPress={()=>setNotice('usage')}/><GhostButton title="Avisos de privacidade" onPress={()=>setNotice('privacy')}/></View>
           <Pressable disabled={busy} onPress={() => setAgree(!agree)} style={st.check} accessibilityRole="checkbox" accessibilityState={{ checked: agree }}>
             <View style={[st.box, agree ? st.boxOn : null]}>{agree && <Icon name="check" size={16} stroke={3} />}</View>
-            <Text style={[T.body, { flex: 1, fontSize: 15, lineHeight: 21 }]}>Tenho 18 anos ou mais e aceito os Termos de Uso e a Política de Privacidade.</Text>
+            <Text style={[T.body, { flex: 1, fontSize: 15, lineHeight: 21 }]}>Tenho 18 anos ou mais, aceito as condições de uso e declaro ter lido os avisos de privacidade.</Text>
           </Pressable>
           <Notice>A data informada é uma declaração sua. A verificação de idade por documento ou selfie entra numa etapa futura.</Notice>
           {error && <Text style={[T.small, { color: C.danger }]} accessibilityLiveRegion="polite">{error}</Text>}
@@ -61,6 +64,7 @@ export default function Cadastro() {
           {!busy?<GhostButton title="Sair e usar outra conta" onPress={() => {void signOut().catch(e=>setError(friendlyError(e)));}} />:null}
         </ScrollView>
       </KeyboardAvoidingView>
+      <OperationalNotices kind={notice} onClose={()=>setNotice(null)}/>
     </Screen>
   );
 }
