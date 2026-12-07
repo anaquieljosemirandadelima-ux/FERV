@@ -4,6 +4,9 @@ on:
     branches: [ferv-integracao]
     paths:
       - 'tests/chat-v3/**'
+      - 'src/lib/chatV3Core.ts'
+      - 'src/lib/chatV3Transport.ts'
+      - 'server/chat-v3/**'
       - '.github/workflows/chat-v3-protocol-evaluation.yml'
   workflow_dispatch:
 permissions:
