@@ -47,16 +47,26 @@ function pushService({auth,db,messaging,now=Date.now}){
    const a=await tx.get(db.doc('users/'+d.actor+'/blocks/'+d.target)),b=await tx.get(db.doc('users/'+d.target+'/blocks/'+d.actor));
    const prefs=d.requestId?await tx.get(db.doc('users/'+d.target+'/conversationPreferences/'+d.requestId)):null;
    const account=await tx.get(db.doc('chatV3PushAccounts/'+d.target));
-   const tokens=[];for(const t of account.data()?.tokens??[]){const s=await tx.get(db.doc('chatV3PushTokens/'+t)),v=s.data();if(v?.uid===d.target&&v.expiresAt>time)tokens.push(v.token);}
-   if(a.exists||b.exists||prefs?.data()?.muted||!tokens.length){tx.set(ref,{...d,status:'skipped'});return null;}
-   tx.set(ref,{...d,status:'sending',leaseUntil:time+60000,attempts:d.attempts+1});return {...d,tokens};
+   const tokens=[];for(const t of account.data()?.tokens??[]){if((d.finishedTokens??[]).includes(t))continue;const s=await tx.get(db.doc('chatV3PushTokens/'+t)),v=s.data();if(v?.uid===d.target&&v.expiresAt>time)tokens.push(v.token);}
+   if(a.exists||b.exists||prefs?.data()?.muted||!tokens.length){tx.set(ref,{...d,status:d.deliveredCount>0?'sent':'skipped'});return null;}
+   const attempt=d.attempts+1;tx.set(ref,{...d,status:'sending',leaseUntil:time+60000,attempts:attempt});return {...d,tokens,attempt};
   });
   if(!job)return;
   try{
    // Generic notification, no sender, message text, album name or private route.
    const result=await messaging.sendEachForMulticast({tokens:job.tokens,notification:{title:'FERV',body:'Você tem uma nova atividade.'},data:{type:'ferv_activity'},android:{priority:'high',ttl:3600000,notification:{channelId:'ferv_activity',tag:'ferv_activity',visibility:'private'}}});
-   await ref.update({status:result.successCount>0?'sent':'pending'});
-  }catch{await ref.update({status:'pending'});}
+   const finished=[],invalid=[];let delivered=0;
+   if(!Array.isArray(result.responses)||result.responses.length!==job.tokens.length)throw Error('Invalid FCM response');
+   result.responses.forEach((r,i)=>{const id=sha(job.tokens[i]);if(r.success){finished.push(id);delivered++;}else if(['messaging/registration-token-not-registered','messaging/invalid-registration-token'].includes(r.error?.code)){finished.push(id);invalid.push(id);}});
+   await db.runTransaction(async tx=>{const s=await tx.get(ref),d=s.data();if(!d||d.attempts!==job.attempt||d.status!=='sending')return;
+    const account=db.doc('chatV3PushAccounts/'+job.target),a=await tx.get(account),removable=[];
+    for(const id of invalid){const tokenRef=db.doc('chatV3PushTokens/'+id),snapshot=await tx.get(tokenRef);if(snapshot.data()?.uid===job.target)removable.push({id,tokenRef});}
+    for(const x of removable)tx.delete(x.tokenRef);
+    if(removable.length)tx.set(account,{tokens:(a.data()?.tokens??[]).filter(id=>!removable.some(x=>x.id===id))});
+    const total=(d.deliveredCount??0)+delivered;
+    tx.set(ref,{...d,finishedTokens:[...new Set([...(d.finishedTokens??[]),...finished])],deliveredCount:total,status:finished.length===job.tokens.length?(total?'sent':'skipped'):'pending'});
+   });
+  }catch{await db.runTransaction(async tx=>{const s=await tx.get(ref),d=s.data();if(d?.attempts===job.attempt&&d.status==='sending')tx.set(ref,{...d,status:'pending'});});}
  }
  async function drain(){if(!messaging)return;const jobs=await db.collection('chatV3PushJobs').where('status','in',['pending','sending']).limit(20).get();for(const j of jobs.docs)await dispatch(j.id).catch(()=>{});}
  return {register,social,dispatch,drain};
