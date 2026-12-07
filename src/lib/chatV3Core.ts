@@ -109,10 +109,11 @@ export class ChatV3Runtime{
   return result.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
  });}
  send(requestId:string,peer:string,text:string){return this.exclusive(()=>this.sendInternal(requestId,peer,text));}
- private async sendInternal(requestId:string,peer:string,text:string,media?:MediaPointer){
+ private async sendInternal(requestId:string,peer:string,text:string,media?:MediaPointer,expectedDevice?:string){
   const client=this.requireClient(),body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
   const devices=await this.peerDevicesInternal(peer,requestId);
   if(!devices.length||devices.some(d=>!d.identity))throw new Error('O contato ainda não ativou todos os aparelhos.');
+  if(expectedDevice&&(devices.length!==1||devices[0].deviceId!==expectedDevice))throw new Error('Aparelhos mudaram; transferência direta cancelada.');
   for(const d of devices)if(!await this.verified(peer,d))throw new Error('Verifique todos os aparelhos do contato.');
   const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:devices.map(d=>d.deviceId),...(media?{media}:{})};
   // Persist the draft before advancing any ratchet. Ciphertext is persisted
@@ -150,14 +151,49 @@ export class ChatV3Runtime{
   for(;;){const keys=await this.storage.listMetadataKeys({prefix,limit:100,...(after?{after}:{})});for(const k of keys){const raw=await this.storage.getMetadata(k);if(raw){const p=JSON.parse(raw);if(validPointer(p)&&p.albumId===albumId)items.push(p);}}if(keys.length<100)break;after=keys[keys.length-1];}
   return items;
  });}
+ directMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string}){return this.exclusive(async()=>{
+  const devices=await this.peerDevicesInternal(peer,requestId);
+  if(devices.length!==1||!await this.verified(peer,devices[0]))throw new Error('P2P exige exatamente um aparelho ativo e verificado do contato.');
+  const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
+  const data=sealMedia(file.data,secret,nonce);
+  const media:MediaPointer={v:1,owner:this.uid,mediaId,name:cleanName(file.name),mime:mediaMime(file.mime),bytes:file.data.length,key:hex(secret),digest:mediaDigest(data),albumId:null,transport:'p2p'};
+  secret.fill(0);
+  await this.saveDirect(media,data);
+  const row=await this.sendInternal(requestId,peer,media.name,media,devices[0].deviceId);return row;
+ });}
+ private async saveDirect(media:MediaPointer,data:Uint8Array){
+  if(data.length!==media.bytes+40||mediaDigest(data)!==media.digest)throw Error('Transferência direta incompleta.');
+  openMedia(data,media); // authenticate before persistence
+  const root='ferv.v3.direct.'+media.owner+'.'+media.mediaId+'.';
+  for(let i=0;i<Math.ceil(data.length/MEDIA_CHUNK);i++)await this.storage.setMetadata(root+i,encode64(data.slice(i*MEDIA_CHUNK,(i+1)*MEDIA_CHUNK)));
+  await this.storage.setMetadata(root+'ready',String(data.length));
+ }
+ directData(media:MediaPointer){return this.exclusive(()=>this.directDataInternal(media));}
+ private async directDataInternal(media:MediaPointer){
+  if(!validPointer(media)||media.transport!=='p2p')throw Error('Mídia direta inválida.');
+  const root='ferv.v3.direct.'+media.owner+'.'+media.mediaId+'.',length=Number(await this.storage.getMetadata(root+'ready'));
+  if(length!==media.bytes+40)throw Error('Arquivo ainda não recebido. Inicie a transferência direta.');
+  const data=new Uint8Array(length);for(let i=0;i<Math.ceil(length/MEDIA_CHUNK);i++){const c=await this.storage.getMetadata(root+i);if(!c)throw Error('Arquivo incompleto.');const b=decode64(c);if(b.length!==Math.min(MEDIA_CHUNK,length-i*MEDIA_CHUNK))throw Error('Arquivo incompleto.');data.set(b,i*MEDIA_CHUNK);}
+  if(mediaDigest(data)!==media.digest)throw Error('Arquivo adulterado.');return data;
+ }
+ persistDirect(media:MediaPointer,data:Uint8Array){return this.exclusive(()=>this.saveDirect(media,data));}
+ p2pOffer(requestId:string,peer:string,media:MediaPointer,offer:string){return this.exclusive(async()=>{
+  if(media.owner!==this.uid||media.transport!=='p2p')throw Error('Transferência inválida.');
+  const ds=await this.peerDevicesInternal(peer,requestId);if(ds.length!==1||!await this.verified(peer,ds[0]))throw Error('Contato indisponível para P2P.');
+  await this.call('p2pOffer',{mediaId:media.mediaId,requestId,targetUid:peer,targetDevice:ds[0].deviceId,offer});return ds[0].deviceId;
+ });}
+ p2pRead(media:MediaPointer){return this.exclusive(()=>this.call<{offer:string;answer:string|null;expiresAt:number;requestId:string;sourceDevice:string;targetDevice:string}>('p2pRead',{owner:media.owner,mediaId:media.mediaId}));}
+ p2pAnswer(media:MediaPointer,answer:string){return this.exclusive(()=>this.call('p2pAnswer',{owner:media.owner,mediaId:media.mediaId,answer}));}
+ p2pClose(media:MediaPointer){return this.exclusive(()=>this.call('p2pClose',{owner:media.owner,mediaId:media.mediaId}));}
  downloadMedia(media:MediaPointer){return this.exclusive(async()=>{
+  if(media.transport==='p2p')return openMedia(await this.directDataInternal(media),media);
   if(!validPointer(media))throw new Error('Arquivo inválido.');
   const info=await this.call<{bytes:number;chunks:number;digest:string}>('mediaInfo',{owner:media.owner,mediaId:media.mediaId});
   if(info.bytes!==media.bytes+40||info.digest!==media.digest||info.chunks!==Math.ceil(info.bytes/MEDIA_CHUNK))throw new Error('Arquivo incompleto.');
   const data=new Uint8Array(info.bytes);for(let i=0;i<info.chunks;i++){const r=await this.call<{chunk:string}>('mediaGet',{owner:media.owner,mediaId:media.mediaId,index:i});const b=decode64(r.chunk);if(b.length!==Math.min(MEDIA_CHUNK,info.bytes-i*MEDIA_CHUNK))throw new Error('Arquivo incompleto.');data.set(b,i*MEDIA_CHUNK);}
   if(mediaDigest(data)!==media.digest)throw new Error('Arquivo adulterado.');return openMedia(data,media);
  });}
- removeMedia(media:MediaPointer){return this.exclusive(async()=>{if(media.owner!==this.uid)throw new Error('Arquivo não pertence a esta conta.');await this.call('mediaRemove',{mediaId:media.mediaId});if(media.albumId)await this.storage.deleteMetadata('ferv.v3.album.'+media.albumId+'.'+media.mediaId);});}
+ removeMedia(media:MediaPointer){return this.exclusive(async()=>{if(media.owner!==this.uid)throw new Error('Arquivo não pertence a esta conta.');if(media.transport==='p2p')throw new Error('Cópia direta já recebida não pode ser removida remotamente.');await this.call('mediaRemove',{mediaId:media.mediaId});if(media.albumId)await this.storage.deleteMetadata('ferv.v3.album.'+media.albumId+'.'+media.mediaId);});}
  private async prepareCopies(row:LocalChatMessage,devices:RemoteDevice[],client:Client){
   if(!row.targetDevices||devices.length!==row.targetDevices.length||devices.some(d=>!row.targetDevices!.includes(d.deviceId)))throw new Error('Aparelhos mudaram. Confira os códigos antes de enviar uma nova mensagem.');
   for(const remote of devices){

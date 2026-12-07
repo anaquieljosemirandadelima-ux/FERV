@@ -291,5 +291,6 @@ service cloud.firestore {
         && (request.resource.data.visible == false || get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
       allow delete: if isOwner(uid);
     }
+    match /chatV3P2P/{document=**} { allow read, write: if false; }
   }
 }
