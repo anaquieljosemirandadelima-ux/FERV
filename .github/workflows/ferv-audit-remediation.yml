@@ -22,7 +22,14 @@ jobs:
           set -e
           cp package-lock.json "$RUNNER_TEMP/original-lock.json"
           npm audit --omit=dev --json > "$RUNNER_TEMP/before.json" || true
-          npm audit fix --package-lock-only --ignore-scripts --no-fund --legacy-peer-deps > "$RUNNER_TEMP/fix.txt" 2>&1 || true
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const p=JSON.parse(fs.readFileSync('package.json','utf8'));
+          p.overrides={...(p.overrides??{}),'@grpc/grpc-js':'1.13.6','cross-spawn@>=7.0.0 <7.1.1':'7.1.2','websocket-driver@<0.8.3':'0.8.3'};
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          JS
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
           npm audit --omit=dev --json > "$RUNNER_TEMP/after.json" || true
           node --input-type=module <<'JS'
           import fs from 'node:fs';
@@ -34,7 +41,7 @@ jobs:
           }
           const old=read(process.env.RUNNER_TEMP+'/original-lock.json'),next=read('package-lock.json');
           const root=read('package.json');
-          console.log('FERV_PACKAGE '+JSON.stringify(root.dependencies));
+          console.log('FERV_OVERRIDES '+JSON.stringify(root.overrides));
           for(const k of new Set([...Object.keys(old.packages),...Object.keys(next.packages)])){
             const a=old.packages[k],b=next.packages[k];
             if(JSON.stringify(a)!==JSON.stringify(b))console.log('FERV_LOCK_CHANGE '+JSON.stringify([k,b??null]));
