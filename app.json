@@ -47,6 +47,27 @@
         {
           "useSQLCipher": true
         }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Permita escolher fotos e vídeos para enviar no FERV.",
+          "cameraPermission": "Permita usar a câmera para enviar fotos no FERV.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Permita gravar mensagens de voz no FERV."
+        }
+      ],
+      "expo-video",
+      [
+        "expo-notifications",
+        {
+          "color": "#E8BA00"
+        }
       ]
     ],
     "scheme": [
