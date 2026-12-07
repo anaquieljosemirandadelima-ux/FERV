@@ -49,6 +49,7 @@ export default function Perfil() {
           <Icon name="chev" size={20} color={C.muted} stroke={2.4} />
         </PressScale>
         <Text style={T.label}>Privacidade</Text>
+        <GhostButton title="Segurança das conversas" onPress={()=>router.push('/seguranca-conversas')}/>
         <GhostButton title={profile.visible?'Ocultar meu perfil':'Tornar perfil visível'} onPress={()=>void visibility()}/>
         <Text style={T.small}>{profile.visible?'Seu perfil pode ser encontrado. A descoberta por GPS é opcional.':'Perfil oculto; a descoberta foi desativada.'}</Text>
         <GhostButton title={'Bloqueados ('+blocks.ids.length+')'} onPress={()=>setShowBlocks(v=>!v)}/>

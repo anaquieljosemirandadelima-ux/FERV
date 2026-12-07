@@ -39,3 +39,16 @@ export function open(ciphertext:string,secret:Uint8Array,peer:string,expected:Om
  if(p.v!==2||p.id!==expected.id||p.requestId!==expected.requestId||p.from!==expected.from||p.to!==expected.to||typeof p.text!=='string'||!p.text.trim()||p.text.length>MAX_TEXT)throw new Error('Contexto da mensagem inválido.');
  return p.text;
 }
+
+/** Código de recuperação contém a chave privada. Não registrar nem enviar ao servidor. */
+export function recoveryCode(secret:Uint8Array){
+ if(secret.length!==32)throw new Error('Chave inválida.');
+ return 'FERV2-'+hex(secret).match(/.{8}/g)!.join('-');
+}
+export function recoverIdentity(code:string,expectedPublic:string){
+ const raw=code.trim().toLowerCase();
+ if(!/^ferv2-(?:[0-9a-f]{8}-){7}[0-9a-f]{8}$/.test(raw))throw new Error('Código de recuperação inválido.');
+ const secret=unhex(raw.slice(6).replace(/-/g,''),32);
+ if(hex(keyPair(secret).publicKey)!==expectedPublic)throw new Error('O código não pertence a esta conta.');
+ return secret;
+}

@@ -3,7 +3,7 @@ import * as Crypto from 'expo-crypto';
 import {Platform} from 'react-native';
 import {doc,getDocFromServer,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {auth,db} from './firebase';
-import {hex,unhex,keyPair,validPublicKey} from './chatCrypto';
+import {hex,unhex,keyPair,validPublicKey,recoverIdentity,recoveryCode} from './chatCrypto';
 export type Identity={publicKey:string;secret:Uint8Array};
 const options={keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY};
 function safeId(uid:string){return Array.from(uid,x=>x.codePointAt(0)!.toString(16)).join('.');}
@@ -21,7 +21,7 @@ async function initialize(uid:string):Promise<Identity>{
  const remote=await readPublicKey(uid),storageKey=identityKey(uid);
  let raw=await SecureStore.getItemAsync(storageKey,options);
  if(!raw){
-  if(remote)throw new Error('A chave deste perfil está em outro aparelho. Não é possível recuperar o histórico sem a chave original.');
+  if(remote)throw new Error('Restaure a chave em Perfil > Segurança das conversas com seu código de recuperação.');
   raw=hex(await Crypto.getRandomBytesAsync(32));
   assertUser(uid);await SecureStore.setItemAsync(storageKey,raw,options);
  }
@@ -45,4 +45,24 @@ export async function verifyPeer(uid:string,peer:string,key:string){
  assertUser(uid);validPublicKey(key);const pin=await SecureStore.getItemAsync(peerKey(uid,peer),options);
  if(pin&&pin!==key)throw new Error('A chave do contato mudou. Conversa bloqueada.');
  await SecureStore.setItemAsync(peerKey(uid,peer),key,options);
+}
+
+export async function exportRecovery(uid:string){
+ const identity=await ensureIdentity(uid);assertUser(uid);
+ return recoveryCode(identity.secret);
+}
+export async function restoreRecovery(uid:string,code:string){
+ assertUser(uid);
+ if(Platform.OS==='web'||!await SecureStore.isAvailableAsync())throw new Error('Restauração disponível somente no aplicativo instalado.');
+ // Esperar eventual inicialização automática terminar antes de restaurar.
+ await pending.get(uid)?.catch(()=>{});
+ assertUser(uid);
+ const remote=await readPublicKey(uid);
+ if(!remote)throw new Error('Não existe chave cadastrada para esta conta.');
+ const secret=recoverIdentity(code,remote);
+ assertUser(uid);
+ const key=identityKey(uid),previous=await SecureStore.getItemAsync(key,options);
+ if(previous&&hex(keyPair(unhex(previous,32)).publicKey)!==remote)throw new Error('Existe uma chave local diferente. Não será sobrescrita automaticamente.');
+ assertUser(uid);
+ await SecureStore.setItemAsync(key,hex(secret),options);
 }

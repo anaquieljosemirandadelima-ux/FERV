@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ComponentRef} from 'react';
 import {KeyboardAvoidingView,Platform,ScrollView,Text,View,TextInput,StyleSheet} from 'react-native';
 import {useLocalSearchParams,useRouter} from 'expo-router';
 import {useAuth} from '@/context/AuthProvider';
@@ -15,7 +15,7 @@ export default function Chat(){
  const uid=useAuth().user?.uid??'',router=useRouter();
  const [peer,setPeer]=useState(''),[name,setName]=useState('Conversa'),[identity,setIdentity]=useState<Identity|null>(null),[peerPublic,setPeerPublic]=useState<string|null>(null),[verified,setVerified]=useState(false);
  const [rows,setRows]=useState<Envelope[]>([]),[cursor,setCursor]=useState<ChatPage['cursor']>(null),[more,setMore]=useState(false),[draft,setDraft]=useState(''),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[fatal,setFatal]=useState(false),[connected,setConnected]=useState(false),[rev,retry]=useState(0),[options,setOptions]=useState(false),[prefs,setPrefs]=useState<Preferences>({muted:false,archived:false}),[olderBusy,setOlderBusy]=useState(false);
- const lock=useRef(false),scroll=useRef<ScrollView>(null),initial=useRef(false),generation=useRef(0);
+ const lock=useRef(false),scroll=useRef<ComponentRef<typeof ScrollView>>(null),initial=useRef(false),generation=useRef(0);
  useEffect(()=>{
  const g=++generation.current;let active=true,stop:undefined|(()=>void);
  setRows([]);setDraft('');setPeer('');setName('Conversa');setIdentity(null);setPeerPublic(null);setVerified(false);setCursor(null);setMore(false);setError(null);setFatal(false);setConnected(false);setLoading(true);initial.current=false;
@@ -46,10 +46,10 @@ export default function Chat(){
  <ScrollView ref={scroll} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled">
  <Feedback loading={loading} error={error} retry={()=>retry(v=>v+1)}/>
  {!connected&&!loading&&!fatal?<Notice>Aguardando confirmação de conexão com o servidor.</Notice>:null}
- {fatal?null:!loading&&!peerPublic?<Notice>O contato precisa abrir o aplicativo e ativar a chave de segurança. Tente novamente após isso.</Notice>:null}
+ {fatal?<GhostButton title="Segurança das conversas" onPress={()=>router.push('/seguranca-conversas')}/>:!loading&&!peerPublic?<Notice>O contato precisa abrir o aplicativo e ativar a chave de segurança. Tente novamente após isso.</Notice>:null}
  {!loading&&!fatal&&connected&&identity&&peerPublic&&!verified?<><Notice>Compare este código com o contato pessoalmente ou por um canal confiável. Só confirme se os códigos forem iguais. O servidor não recebe a chave privada.</Notice><Text selectable style={[T.sheetTitle,{textAlign:'center'}]}>{safetyCode(identity.publicKey,peerPublic,id)}</Text><PrimaryButton title="Os códigos conferem" loading={busy} onPress={()=>void confirm()}/></>:null}
  {!loading&&!fatal&&!peerPublic?<GhostButton title="Verificar novamente" onPress={()=>retry(v=>v+1)}/>:null}
- {enabled?<><Notice>Mensagens criptografadas. A chave privada fica neste aparelho; reinstalar o app pode tornar o histórico inacessível.</Notice>{more?<PrimaryButton title="Carregar anteriores" loading={olderBusy} onPress={()=>void older()}/>:null}{rows.map(e=>{let text='';try{text=decodeMessage(e,id,uid,peer,identity!,peerPublic!);}catch{text='Mensagem não autenticada ou incompatível.';}const mine=e.senderId===uid;return <View key={e.id} style={[st.bubble,mine?st.mine:st.theirs]}><Text style={T.body} selectable>{text}</Text><Text style={T.small}>{e.createdAt?.toDate().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})??'Enviando…'}{mine&&!e.pending&&e.createdAt?' · Enviado':''}</Text></View>;})}</>:null}
+ {enabled?<><Notice>Mensagens criptografadas. Guarde seu código de recuperação em Perfil > Segurança das conversas.</Notice>{more?<PrimaryButton title="Carregar anteriores" loading={olderBusy} onPress={()=>void older()}/>:null}{rows.map(e=>{let text='';try{text=decodeMessage(e,id,uid,peer,identity!,peerPublic!);}catch{text='Mensagem não autenticada ou incompatível.';}const mine=e.senderId===uid;return <View key={e.id} style={[st.bubble,mine?st.mine:st.theirs]}><Text style={T.body} selectable>{text}</Text><Text style={T.small}>{e.createdAt?.toDate().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})??'Enviando…'}{mine&&!e.pending&&e.createdAt?' · Enviado':''}</Text></View>;})}</>:null}
  </ScrollView>
  {enabled?<View style={st.composer}><TextInput value={draft} onChangeText={setDraft} editable={!busy} maxLength={MAX_TEXT} placeholder="Mensagem" placeholderTextColor={C.muted} multiline style={st.input}/><PrimaryButton title="Enviar" disabled={!draft.trim()} loading={busy} onPress={()=>void send()}/></View>:null}
  </KeyboardAvoidingView></Screen>;
