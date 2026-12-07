@@ -264,5 +264,6 @@ service cloud.firestore {
     match /chatV3Limits/{document=**} {
       allow read, write: if false;
     }
+    match /chatV3Media/{document=**} { allow read, write: if false; }
   }
 }

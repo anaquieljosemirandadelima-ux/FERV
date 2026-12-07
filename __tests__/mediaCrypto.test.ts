@@ -1,0 +1,4 @@
+import {sealMedia,openMedia,mediaDigest,encode64,decode64,validPointer,cleanName,MEDIA_MAX,type MediaPointer} from '@/lib/mediaCrypto';
+import {hex} from '@/lib/chatCrypto';
+test('mídia cifrada autenticada e alteração rejeitada',()=>{const data=new Uint8Array([1,2,3,4,5]),key=new Uint8Array(32).fill(11),box=sealMedia(data,key,new Uint8Array(24).fill(7));const p:MediaPointer={v:1,owner:'ana',mediaId:'a'.repeat(32),name:'foto.png',mime:'image/png',bytes:data.length,key:hex(key),digest:mediaDigest(box),albumId:null};expect(openMedia(box,p)).toEqual(data);box[25]^=1;expect(()=>openMedia(box,p)).toThrow();expect(validPointer({...p,bytes:MEDIA_MAX+1})).toBe(false);});
+test('base64 canônico e nome sem caminho',()=>{for(const b of [[1],[1,2],[1,2,3],[255,0,126,9]]){const a=Uint8Array.from(b);expect(decode64(encode64(a))).toEqual(a);}expect(()=>decode64('AB==')).toThrow();expect(cleanName('../a/b')).not.toContain('/');});
