@@ -48,6 +48,10 @@ jobs:
           let c;try{c=JSON.parse(process.env.RUNTIME);}catch{note('FERV IAM','runtime credential is not valid JSON');process.exit(1);}
           note('FERV IAM','project='+c.project_id+' type='+c.type+' account_domain_ok='+String(c.client_email?.endsWith('@fervo-c7b72.iam.gserviceaccount.com'))+' has_key='+String(!!c.private_key));
           if(c.project_id!=='fervo-c7b72'||!c.private_key||!c.client_email){note('FERV IAM','credential not usable for fervo-c7b72');process.exit(1);}
+          // Key IDs are public identifiers; Google publishes the active ones for each service account.
+          note('FERV IAM','configured key id prefix '+String(c.private_key_id??'').slice(0,8));
+          const certs=await fetch('https://www.googleapis.com/robot/v1/metadata/x509/'+encodeURIComponent(c.client_email),{signal:AbortSignal.timeout(20000)});
+          if(certs.ok){const ids=Object.keys(await certs.json());note('FERV IAM','active key id prefixes for this service account: '+ids.map(x=>x.slice(0,8)).join(' '));}
           const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),now=Math.floor(Date.now()/1000);
           const body=enc({alg:'RS256',typ:'JWT'})+'.'+enc({iss:c.client_email,scope:'https://www.googleapis.com/auth/cloud-platform',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+300});
           const assertion=body+'.'+createSign('RSA-SHA256').update(body).sign(c.private_key).toString('base64url');
