@@ -1,6 +1,7 @@
 import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
+import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { ensureIdentity } from '@/lib/chatKeys';
 import { signOut } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
@@ -16,7 +17,7 @@ export const unstable_settings = { anchor: 'index' };
 
 function Gate() {
   const { status, error, reload, user } = useAuth();
-  useEffect(()=>{if(status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[status,user?.uid]);
+  useEffect(()=>{if(!chatV3Enabled&&status==='ready'&&user?.uid)void ensureIdentity(user.uid).catch(()=>{});},[status,user?.uid]);
   const [exitError,setExitError]=useState<string|null>(null);
   const [exiting,setExiting]=useState(false);
   const path = usePathname();
