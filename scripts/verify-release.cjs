@@ -10,7 +10,7 @@ function releaseConfig(env){
  return u.origin;
 }
 async function probe(origin,fetcher=fetch){
- for(const path of ['/issue','/execute','/push/register','/privacy/delete-request']){
+ for(const path of ['/issue','/execute','/push/register','/privacy/delete-request','/discovery/nearby']){
   const response=await fetcher(origin+path,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',redirect:'error',signal:AbortSignal.timeout(12000)});
   if(response.status!==401)throw Error('Relay unavailable or anonymous authorization check failed: '+path+' ('+response.status+').');
  }

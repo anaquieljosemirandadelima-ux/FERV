@@ -63,7 +63,9 @@ test('descoberta: somente titular publica área aproximada sem coordenadas',asyn
  await assertFails(setDoc(doc(b,'discoveries','ana'),{geohash:'7pk3x',updatedAt:serverTimestamp()}));
  await assertFails(getDocs(query(collection(env.unauthenticatedContext().firestore(),'discoveries'),limit(10))));
  await assertFails(getDocs(collection(b,'discoveries')));
- await assertSucceeds(getDocs(query(collection(b,'discoveries'),limit(10))));
+ await assertFails(getDocs(query(collection(b,'discoveries'),limit(10))));
+ await assertFails(getDoc(doc(b,'discoveries','ana')));
+ await assertSucceeds(getDoc(ref));
  await assertSucceeds(deleteDoc(ref));
 });
 test('perfil oculto não pode ser lido por outra conta',async()=>{

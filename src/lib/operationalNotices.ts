@@ -8,7 +8,7 @@ export const usageNotices=[
 ] as const;
 export const privacyNotices=[
  ['Conta e perfil','O login usa Google e Firebase. E-mail e data de nascimento ficam em dados privados; nome, idade, foto e informações preenchidas no perfil podem ser exibidos a pessoas cadastradas. Escolha apenas o que deseja compartilhar.'],
- ['Localização','A descoberta usa GPS com permissão e compartilha uma área aproximada, não coordenadas exatas. Desative a descoberta e a visibilidade nas configurações do perfil.'],
+ ['Localização','A descoberta usa GPS com permissão. O servidor calcula faixas de distância sem publicar geohashes de terceiros nem coordenadas exatas. Desative a descoberta e a visibilidade nas configurações do perfil.'],
  ['Conversas e arquivos','O chat V3 protege conteúdo por aparelho. O servidor processa dados de entrega e arquivos cifrados. O histórico local e cópias já recebidas ou exportadas não podem ser apagados remotamente.'],
  ['Chamadas e notificações','Conexões diretas podem revelar seu endereço IP ao contato. O FERV não grava chamadas. O Android recebe avisos genéricos via FCM, mediante permissão.'],
  ['Exclusão e segurança','Solicite a exclusão na Central de privacidade. A confirmação restringe o acesso e inicia a limpeza. Denúncias, registros de segurança e cópias externas podem permanecer.'],

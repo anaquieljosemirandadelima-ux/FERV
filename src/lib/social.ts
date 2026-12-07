@@ -1,9 +1,10 @@
 import { collection, deleteDoc, doc, endAt, getDoc, getDocFromServer, getDocsFromServer, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, startAfter, updateDoc, where, writeBatch, runTransaction, type Timestamp, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
 import { geohashForLocation } from 'geofire-common';
 import {notifySocial} from './pushNative';
-import { db } from './firebase';
-import { cellCenter, distanceKm, queryBounds, type LatLng } from './geo';
-import {freshDiscovery,MAX_RESULTS} from './discovery';
+import { auth,db } from './firebase';
+import {chatV3Enabled,chatV3Url} from './chatV3Enabled';
+import type { LatLng } from './geo';
+import {MAX_RESULTS} from './discovery';
 import {latestFirst} from './interactions';
 import type { PublicProfile } from './profile';
 
@@ -13,7 +14,7 @@ export type Nearby = { uid:string; profile:PublicProfile; km:number };
 export type Relation = { id:string; from:string; to:string; createdAt?:Timestamp; updatedAt?:Timestamp; status?:'pending'|'accepted'|'declined' };
 export type Kind = 'likes'|'requests';
 export const discoveryCell = (pos:LatLng) => geohashForLocation(pos,5);
-export const coarseDistance = (km:number) => km < 5 ? 'Até 5 km' : 'Cerca de '+Math.ceil(km/5)*5+' km';
+export const coarseDistance = (km:number) => km <= 5 ? 'Até 5 km' : 'Cerca de '+Math.ceil(km/5)*5+' km';
 export function relationId(from:string,to:string) {
   if(!from || !to || from===to || /[\\/:]/.test(from) || /[\\/:]/.test(to)) throw new Error('Contato inválido.');
   return from+':'+to;
@@ -31,39 +32,28 @@ export async function enableDiscovery(uid:string,pos:LatLng) {
 }
 export async function disableDiscovery(uid:string) {await deleteDoc(doc(db(),'discoveries',uid));}
 export async function findNearby(uid:string,hash:string,radius:number):Promise<Nearby[]> {
-  if(!HASH.test(hash)||!RADII.some(r=>r===radius))throw new Error('Filtro inválido.');
-  const center=cellCenter(hash);
-  const bounds=queryBounds(center,radius+5);
-  const ranges=[...new Map(bounds.map(([a,b])=>[a.slice(0,5)+':'+b.slice(0,5),[a.slice(0,5),b.slice(0,5)+'~']])).values()];
-  // Paginação limitada: até três páginas por intervalo, sem depender de índices compostos.
-  const snapshots=await Promise.all(ranges.map(async([a,b])=>{
-    const docs:QueryDocumentSnapshot<DocumentData>[]=[];
-    let cursor:QueryDocumentSnapshot<DocumentData>|undefined;
-    for(let page=0;page<3;page++){
-      const base=collection(db(),'discoveries');
-      const q=cursor?query(base,orderBy('geohash'),startAfter(cursor),endAt(b),limit(100)):query(base,orderBy('geohash'),startAt(a),endAt(b),limit(100));
-      const snap=await getDocsFromServer(q);docs.push(...snap.docs);
-      if(snap.size<100)break;cursor=snap.docs[snap.docs.length-1];
-    }
-    return docs;
-  }));
+ if(!HASH.test(hash)||!RADII.some(r=>r===radius))throw Error('Filtro inválido.');
+ if(!chatV3Enabled||!chatV3Url.startsWith('https://'))throw Error('Servidor seguro de descoberta não liberado.');
+ const user=auth().currentUser;if(user?.uid!==uid)throw Error('Sessão alterada.');
+ const token=await user.getIdToken();if(auth().currentUser?.uid!==uid)throw Error('Sessão alterada.');
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),20000);
+ try{
+  const response=await fetch(chatV3Url.replace(/\/$/,'')+'/discovery/nearby',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({radius}),signal:abort.signal,redirect:'error'});
+  if(response.status===429)throw Error('Aguarde alguns minutos antes de consultar novamente.');
+  if(!response.ok)throw Error('Descoberta indisponível. Atualize sua localização.');
+  const data=await response.json() as {rows?:unknown};if(!Array.isArray(data.rows)||data.rows.length>MAX_RESULTS)throw Error('Resposta inválida.');
   const candidates=new Map<string,number>();
-  for(const s of snapshots)for(const item of s){
-    const d=item.data();if(item.id===uid||typeof d.geohash!=='string'||!HASH.test(d.geohash))continue;
-    const time=d.updatedAt?.toMillis?.();
-    if(!freshDiscovery(time))continue;
-    const km=distanceKm(center,cellCenter(d.geohash));if(km<=radius)candidates.set(item.id,km);
-  }
-  const rows:Nearby[]=[];
-  const sorted=[...candidates].sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0])).slice(0,300);
-  for(let i=0;i<sorted.length&&rows.length<MAX_RESULTS;i+=20){
-  const batch=await Promise.all(sorted.slice(i,i+20).map(async([id,km])=>{
+  for(const item of data.rows){if(!item||typeof item.uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(item.uid)||item.uid===uid||!Number.isInteger(item.km)||item.km<5||item.km>radius||item.km%5!==0||candidates.has(item.uid))throw Error('Resposta inválida.');candidates.set(item.uid,item.km);}
+  const rows:Nearby[]=[],sorted=[...candidates].sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0]));
+  for(let i=0;i<sorted.length;i+=20){
+   if(auth().currentUser?.uid!==uid)throw Error('Sessão alterada.');
+   const batch=await Promise.all(sorted.slice(i,i+20).map(async([id,km])=>{
     try{const snap=await getDocFromServer(doc(db(),'profiles',id));const profile=snap.exists()?snap.data() as PublicProfile:null;return profile?.visible?{uid:id,profile,km}:null;}
     catch(e){if((e as {code?:string}).code==='permission-denied')return null;throw e;}
-  }));
-  rows.push(...batch.filter((row):row is Nearby=>row!==null));
+   }));rows.push(...batch.filter((row):row is Nearby=>row!==null));
   }
-  return rows.slice(0,MAX_RESULTS);
+  if(auth().currentUser?.uid!==uid)throw Error('Sessão alterada.');return rows;
+ }finally{clearTimeout(timer);}
 }
 export function watchRelations(kind:Kind,uid:string,field:'from'|'to',onData:(rows:Relation[])=>void,onError:(e:Error)=>void){
   return onSnapshot(query(collection(db(),kind),where(field,'==',uid),limit(100)),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(latestFirst(s.docs.map(d=>({...d.data(),id:d.id} as Relation))));},onError);

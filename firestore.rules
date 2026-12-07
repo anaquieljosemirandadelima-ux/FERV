@@ -64,7 +64,7 @@ service cloud.firestore {
     // Descoberta opt-in: somente geohash reduzido, sem coordenadas.
     match /discoveries/{uid} {
       allow get: if isOwner(uid);
-      allow list: if hasAccount() && request.query.limit <= 100;
+      allow list: if false;
       allow create, update: if isOwner(uid) && hasAccount()
         && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true
         && request.resource.data.keys().hasOnly(['geohash','updatedAt'])

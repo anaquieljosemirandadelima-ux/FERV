@@ -1,0 +1,28 @@
+import {geohashForLocation} from 'geofire-common';
+const {discoveryService,cellCenter}=require('../server/chat-v3/discovery.cjs');
+const now=Date.UTC(2026,11,7),hash=geohashForLocation([-3.73,-38.52],5);
+function setup(){
+ const map=new Map<string,any>();
+ const snapshot=(path:string)=>({id:path.split('/').pop(),exists:map.has(path),data:()=>map.get(path)});
+ const ref=(path:string)=>({path});
+ const db={doc:ref,getAll:async(...refs:{path:string}[])=>refs.map(r=>snapshot(r.path)),runTransaction:async(fn:any)=>fn({get:async(r:{path:string})=>snapshot(r.path),set:(r:{path:string},v:any)=>map.set(r.path,v)}),collection:()=>{const q={orderBy:()=>q,startAt:()=>q,endAt:()=>q,limit:()=>q,get:async()=>({docs:[...map.keys()].filter(k=>k.startsWith('discoveries/')).map(snapshot)})};return q;}};
+ const auth={verifyIdToken:jest.fn(async()=>({uid:'alice'}))};
+ const add=(uid:string,visible=true,h=hash,t=now)=>{map.set('users/'+uid,{});map.set('profiles/'+uid,{visible});map.set('discoveries/'+uid,{geohash:h,updatedAt:{toMillis:()=>t}});};
+ add('alice');add('bob');add('hidden',false);add('blocked');add('reverse');add('restricted');add('stale',true,hash,now-86400001);add('far',true,geohashForLocation([51.5,0],5));
+ map.set('users/alice/blocks/blocked',{});map.set('users/reverse/blocks/alice',{});map.set('accountRestrictions/restricted',{});
+ return {map,auth,service:discoveryService({auth,db,now:()=>now})};
+}
+test('returns only eligible nearby IDs and distance bands, never raw cells',async()=>{
+ const {service,auth}=setup();expect(await service.nearby('token',{radius:25})).toEqual({rows:[{uid:'bob',km:5}]});expect(auth.verifyIdToken).toHaveBeenCalledWith('token',true);
+ expect(geohashForLocation(cellCenter(hash),5)).toBe(hash);
+});
+test('rejects arbitrary location and unauthenticated or restricted callers',async()=>{
+ const {service,map,auth}=setup();await expect(service.nearby('token',{radius:25,geohash:hash})).rejects.toThrow();
+ map.set('accountRestrictions/alice',{});await expect(service.nearby('token',{radius:25})).rejects.toThrow();
+ auth.verifyIdToken.mockRejectedValueOnce(Error('invalid'));await expect(service.nearby('token',{radius:25})).rejects.toThrow();
+});
+test('requires caller location consent and limits repeated queries',async()=>{
+ const {service,map}=setup();for(let i=0;i<6;i++)expect((await service.nearby('token',{radius:10})).rows).toHaveLength(1);
+ expect(await service.nearby('token',{radius:10})).toEqual({rateLimited:true});
+ map.delete('discoveries/alice');await expect(service.nearby('token',{radius:10})).rejects.toThrow();
+});

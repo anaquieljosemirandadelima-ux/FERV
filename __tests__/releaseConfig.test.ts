@@ -9,7 +9,7 @@ test.each(['http://relay.example.com','https://user:pass@relay.example.com','htt
  expect(()=>releaseConfig({...env,EXPO_PUBLIC_FERV_CHAT_V3_URL:url})).toThrow();
 });
 test('relay probe refuses anonymous requests on every protected route',async()=>{
- const f=jest.fn(async()=>({status:401}) as Response);await probe('https://relay.example.com',f as unknown as typeof fetch);expect(f).toHaveBeenCalledTimes(4);
+ const f=jest.fn(async()=>({status:401}) as Response);await probe('https://relay.example.com',f as unknown as typeof fetch);expect(f).toHaveBeenCalledTimes(5);
 });
 test('disabled or anonymously accessible relay fails',async()=>{
  for(const status of [200,403,503]){const f=jest.fn(async()=>({status}) as Response);await expect(probe('https://relay.example.com',f as unknown as typeof fetch)).rejects.toThrow();}

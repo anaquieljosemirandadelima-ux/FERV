@@ -9,6 +9,7 @@
     "start": "node start.cjs"
   },
   "dependencies": {
-    "firebase-admin": "14.5.1"
+    "firebase-admin": "14.5.1",
+    "geofire-common": "6.0.0"
   }
 }

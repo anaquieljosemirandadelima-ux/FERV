@@ -26,7 +26,7 @@ export default function Perto(){
  const results=hash&&profile?.visible&&!blocks.loading&&!blocks.error?filterNearby(rows,filters,blocks.ids):[];
  const filtered=results.slice(0,page);
  return <SocialScreen title="Perto" icon="pin">
- <Notice>Ative para encontrar pessoas na sua região. Somente a área aproximada é compartilhada com contas cadastradas; nunca enviamos coordenadas exatas. O GPS é atualizado automaticamente com o app aberto.</Notice>
+ <Notice>Ative para encontrar pessoas na sua região. O servidor usa a área aproximada para calcular faixas de distância; não enviamos coordenadas exatas nem exibimos a célula de outra pessoa. O GPS é atualizado automaticamente com o app aberto.</Notice>
  <PrimaryButton title={hash?'Atualizar localização':'Ativar descoberta'} loading={discovery.busy} disabled={!profile?.visible||discovery.loading||discovery.pendingHide} onPress={()=>void discovery.locate()}/>
  {discovery.pendingHide?<><Notice>A desativação ainda não foi confirmada pelo servidor. O GPS automático está interrompido.</Notice><GhostButton title="Concluir desativação" onPress={()=>void discovery.hide()}/></>:null}
  {discovery.error&&Platform.OS!=='web'?<GhostButton title="Configurações de localização" onPress={discovery.settings}/>:null}

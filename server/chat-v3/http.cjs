@@ -2,7 +2,7 @@
 // Explicitly gated HTTP adapter. Supply a real Firebase Admin authority at deployment.
 // Do not activate until rate limiting, secure local store, discovery and audit are complete.
 const MAX_BODY=240000;
-function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderation}={}){
+function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderation,discovery}={}){
  if(enabled&&typeof rateLimit!=='function')throw new Error('Rate limiter required');
  return async function(req,res){
   const origin=req.headers.origin;
@@ -15,7 +15,7 @@ function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderat
   if(req.method==='OPTIONS'){res.statusCode=204;return res.end();}
   if(!enabled)return send(503,{error:'Chat V3 not enabled'});
   if(req.method!=='POST')return send(405,{error:'Method not allowed'});
-  if(!['/issue','/execute','/push/register','/push/social','/moderation/list','/moderation/review','/moderation/privacy','/privacy/delete-request'].includes(req.url))return send(404,{error:'Not found'});
+  if(!['/issue','/execute','/push/register','/push/social','/moderation/list','/moderation/review','/moderation/privacy','/privacy/delete-request','/discovery/nearby'].includes(req.url))return send(404,{error:'Not found'});
   const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization??'')?.[1];
   if(!token)return send(401,{error:'Authentication required'});
   if(!String(req.headers['content-type']??'').startsWith('application/json'))return send(415,{error:'JSON required'});
@@ -30,6 +30,11 @@ function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderat
     const parts=[];let size=0;
     for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>MAX_BODY)return send(413,{error:'Request too large'});parts.push(Buffer.from(chunk));}
     input=JSON.parse(Buffer.concat(parts).toString('utf8'));
+   }
+   if(req.url==='/discovery/nearby'){
+    if(!discovery)return send(503,{error:'Discovery unavailable'});
+    const result=await discovery.nearby(token,input);
+    return result.rateLimited?send(429,{error:'Try again later'}):send(200,{rows:result.rows});
    }
    if(req.url.startsWith('/moderation/')||req.url==='/privacy/delete-request'){
     if(!moderation)return send(503,{error:'Administration unavailable'});

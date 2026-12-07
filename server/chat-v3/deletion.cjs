@@ -5,7 +5,7 @@
 const {randomUUID}=require('node:crypto');
 const validUid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const PAGE=10,LEASE=10*60000,RETRY=60000;
-const rootNames=['chatV3Accounts','chatV3Challenges','chatV3Media','chatV3P2P','chatV3PushAccounts','chatV3Wake','chatV3Limits','chatV3CallInvites','chatV3CallSlots','chatKeys','discoveries','presence','profiles','users'];
+const rootNames=['chatV3Accounts','chatV3Challenges','chatV3Media','chatV3P2P','chatV3PushAccounts','chatV3Wake','chatV3Limits','discoveryLimits','chatV3CallInvites','chatV3CallSlots','chatKeys','discoveries','presence','profiles','users'];
 const scans=[
  ['collection','likes','from'],['collection','likes','to'],
  ['collection','requests','from'],['collection','requests','to'],
