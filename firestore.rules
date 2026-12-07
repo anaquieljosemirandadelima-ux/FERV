@@ -174,9 +174,12 @@ service cloud.firestore {
       }
       allow get: if acceptedContact();
       allow list: if acceptedContact() && request.query.limit <= 100;
-      allow create: if acceptedContact() && validEnvelope(request.resource.data)
-        && exists(/databases/$(database)/documents/chatKeys/$(request.auth.uid))
-        && exists(/databases/$(database)/documents/chatKeys/$(request.auth.uid == get(/databases/$(database)/documents/requests/$(requestId)).data.from ? get(/databases/$(database)/documents/requests/$(requestId)).data.to : get(/databases/$(database)/documents/requests/$(requestId)).data.from));
+      function bothKeys() {
+        let contact = get(/databases/$(database)/documents/requests/$(requestId)).data;
+        return exists(/databases/$(database)/documents/chatKeys/$(contact.from))
+          && exists(/databases/$(database)/documents/chatKeys/$(contact.to));
+      }
+      allow create: if acceptedContact() && validEnvelope(request.resource.data) && bothKeys();
       allow update, delete: if false;
     }
     // Configuração particular do participante. Não modifica a conversa para a outra conta.

@@ -105,4 +105,4 @@ export async function setVisibility(uid:string,visible:boolean){
 }
 
 // Perfis relacionados são atualizados ao vivo e nunca renderizados a partir de cache não confirmado.
-export function watchRelationProfile(uid:string,onData:(p:PublicProfile|null)=>void,onError:(e:Error)=>void){return onSnapshot(doc(db(),'profiles',uid),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(s.exists()?s.data() as PublicProfile:null);else onData(null);},onError);}
+export function watchRelationProfile(uid:string,onData:(p:PublicProfile|null)=>void,onError:(e:Error)=>void,onCache?:()=>void){return onSnapshot(doc(db(),'profiles',uid),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(s.exists()?s.data() as PublicProfile:null);else if(onCache)onCache();else onData(null);},onError);}
