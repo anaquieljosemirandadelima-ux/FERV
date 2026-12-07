@@ -64,12 +64,17 @@ jobs:
           c=service_account.Credentials.from_service_account_file(os.environ['GOOGLE_APPLICATION_CREDENTIALS'],scopes=['https://www.googleapis.com/auth/cloud-platform'])
           s=AuthorizedSession(c);note=lambda m:print('::notice title=FERV publish::'+m)
           base='https://firebaserules.googleapis.com/v1/projects/fervo-c7b72'
-          r=s.post(base+'/rulesets',json={'source':{'files':[{'name':'firestore.rules','content':pathlib.Path('firestore.rules').read_text()}]}},timeout=60)
-          if not r.ok:note('ruleset create HTTP '+str(r.status_code)+' '+r.text[:300].replace('\n',' '));sys.exit(1)
-          name=r.json()['name'];note('ruleset created '+name.split('/')[-1])
-          u=s.patch(base+'/releases/cloud.firestore',json={'release':{'name':base[len('https://firebaserules.googleapis.com/v1/'):]+'/releases/cloud.firestore','rulesetName':name}},timeout=60)
-          if not u.ok:note('release update HTTP '+str(u.status_code)+' '+u.text[:300].replace('\n',' '));sys.exit(1)
-          note('rules PUBLISHED')
+          cand=pathlib.Path('firestore.rules').read_text()
+          active=s.get(base+'/releases/cloud.firestore',timeout=30).json()
+          files=s.get('https://firebaserules.googleapis.com/v1/'+active['rulesetName'],timeout=30).json()['source']['files']
+          if any(f['content']==cand for f in files):note('rules already active, not republished')
+          else:
+           r=s.post(base+'/rulesets',json={'source':{'files':[{'name':'firestore.rules','content':pathlib.Path('firestore.rules').read_text()}]}},timeout=60)
+           if not r.ok:note('ruleset create HTTP '+str(r.status_code)+' '+r.text[:300].replace('\n',' '));sys.exit(1)
+           name=r.json()['name'];note('ruleset created '+name.split('/')[-1])
+           u=s.patch(base+'/releases/cloud.firestore',json={'release':{'name':base[len('https://firebaserules.googleapis.com/v1/'):]+'/releases/cloud.firestore','rulesetName':name}},timeout=60)
+           if not u.ok:note('release update HTTP '+str(u.status_code)+' '+u.text[:300].replace('\n',' '));sys.exit(1)
+           note('rules PUBLISHED')
           fs='https://firestore.googleapis.com/v1/projects/fervo-c7b72/databases/(default)/collectionGroups/'
           d=json.loads(pathlib.Path('firestore.indexes.json').read_text());failed=0
           for ix in d.get('indexes',[]):
