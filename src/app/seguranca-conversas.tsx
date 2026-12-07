@@ -27,7 +27,7 @@ export default function SegurancaConversas(){
  <Text style={T.sheetTitle}>Restaurar neste aparelho</Text>
  <Field label="Código de recuperação" value={input} onChangeText={setInput} autoCapitalize="none" autoCorrect={false} secureTextEntry maxLength={100}/>
  <PrimaryButton title="Restaurar chave" loading={busy} disabled={!input.trim()} onPress={()=>void act('restore')}/>
- <Notice>Use a mesma conta Google e o código guardado anteriormente. É possível acessar o histórico em outro aparelho usando a mesma chave. Confirme os contatos novamente. Sem o código ou a chave original, não há recuperação.</Notice>
+ <Notice>Use a mesma conta Google e o código guardado anteriormente. É possível acessar o histórico em outro aparelho ou navegador HTTPS usando a mesma chave. Limpar os dados do navegador pode apagar a chave local. Confirme os contatos novamente. Sem o código ou a chave original, não há recuperação.</Notice>
  {error?<Text style={[T.small,{color:C.danger}]} accessibilityLiveRegion="polite">{error}</Text>:null}{message?<Text style={T.body} accessibilityLiveRegion="polite">{message}</Text>:null}
  </ScrollView></Screen>;
 }

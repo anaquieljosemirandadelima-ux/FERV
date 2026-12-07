@@ -1,11 +1,9 @@
-import * as SecureStore from 'expo-secure-store';
+import {vaultAvailable,vaultGet,vaultSet} from './chatVault';
 import * as Crypto from 'expo-crypto';
-import {Platform} from 'react-native';
 import {doc,getDocFromServer,runTransaction,serverTimestamp} from 'firebase/firestore';
 import {auth,db} from './firebase';
 import {hex,unhex,keyPair,validPublicKey,recoverIdentity,recoveryCode} from './chatCrypto';
 export type Identity={publicKey:string;secret:Uint8Array};
-const options={keychainAccessible:SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY};
 function safeId(uid:string){return Array.from(uid,x=>x.codePointAt(0)!.toString(16)).join('.');}
 function identityKey(uid:string){return 'ferv.chat.identity.v2.'+safeId(uid);}
 function peerKey(uid:string,peer:string){return 'ferv.chat.peer.v2.'+safeId(uid)+'.'+safeId(peer);}
@@ -17,13 +15,13 @@ export async function readPublicKey(uid:string){
 const pending=new Map<string,Promise<Identity>>();
 async function initialize(uid:string):Promise<Identity>{
  assertUser(uid);
- if(Platform.OS==='web'||!await SecureStore.isAvailableAsync())throw new Error('Chat criptografado disponível apenas no aplicativo instalado com armazenamento seguro.');
+ if(!await vaultAvailable())throw new Error('Armazenamento seguro indisponível neste aparelho ou navegador.');
  const remote=await readPublicKey(uid),storageKey=identityKey(uid);
- let raw=await SecureStore.getItemAsync(storageKey,options);
+ let raw=await vaultGet(storageKey);
  if(!raw){
   if(remote)throw new Error('Restaure a chave em Perfil > Segurança das conversas com seu código de recuperação.');
   raw=hex(await Crypto.getRandomBytesAsync(32));
-  assertUser(uid);await SecureStore.setItemAsync(storageKey,raw,options);
+  assertUser(uid);await vaultSet(storageKey,raw);
  }
  const secret=unhex(raw,32),publicKey=hex(keyPair(secret).publicKey);
  if(remote&&remote!==publicKey)throw new Error('A chave deste aparelho não corresponde à chave cadastrada.');
@@ -37,14 +35,14 @@ export function ensureIdentity(uid:string){
  const p=initialize(uid).finally(()=>pending.delete(uid));pending.set(uid,p);return p;
 }
 export async function isVerified(uid:string,peer:string,key:string){
- assertUser(uid);validPublicKey(key);const pin=await SecureStore.getItemAsync(peerKey(uid,peer),options);
+ assertUser(uid);validPublicKey(key);const pin=await vaultGet(peerKey(uid,peer));
  if(pin&&pin!==key)throw new Error('A chave do contato mudou. Conversa bloqueada.');
  return pin===key;
 }
 export async function verifyPeer(uid:string,peer:string,key:string){
- assertUser(uid);validPublicKey(key);const pin=await SecureStore.getItemAsync(peerKey(uid,peer),options);
+ assertUser(uid);validPublicKey(key);const pin=await vaultGet(peerKey(uid,peer));
  if(pin&&pin!==key)throw new Error('A chave do contato mudou. Conversa bloqueada.');
- await SecureStore.setItemAsync(peerKey(uid,peer),key,options);
+ await vaultSet(peerKey(uid,peer),key);
 }
 
 export async function exportRecovery(uid:string){
@@ -53,7 +51,7 @@ export async function exportRecovery(uid:string){
 }
 export async function restoreRecovery(uid:string,code:string){
  assertUser(uid);
- if(Platform.OS==='web'||!await SecureStore.isAvailableAsync())throw new Error('Restauração disponível somente no aplicativo instalado.');
+ if(!await vaultAvailable())throw new Error('Armazenamento seguro indisponível neste aparelho ou navegador.');
  // Esperar eventual inicialização automática terminar antes de restaurar.
  await pending.get(uid)?.catch(()=>{});
  assertUser(uid);
@@ -61,8 +59,8 @@ export async function restoreRecovery(uid:string,code:string){
  if(!remote)throw new Error('Não existe chave cadastrada para esta conta.');
  const secret=recoverIdentity(code,remote);
  assertUser(uid);
- const key=identityKey(uid),previous=await SecureStore.getItemAsync(key,options);
+ const key=identityKey(uid),previous=await vaultGet(key);
  if(previous&&hex(keyPair(unhex(previous,32)).publicKey)!==remote)throw new Error('Existe uma chave local diferente. Não será sobrescrita automaticamente.');
  assertUser(uid);
- await SecureStore.setItemAsync(key,hex(secret),options);
+ await vaultSet(key,hex(secret));
 }
