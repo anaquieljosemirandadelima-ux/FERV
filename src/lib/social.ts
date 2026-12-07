@@ -1,5 +1,6 @@
 import { collection, deleteDoc, doc, endAt, getDoc, getDocFromServer, getDocsFromServer, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, startAt, startAfter, updateDoc, where, writeBatch, runTransaction, type Timestamp, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore';
 import { geohashForLocation } from 'geofire-common';
+import {notifySocial} from './pushNative';
 import { db } from './firebase';
 import { cellCenter, distanceKm, queryBounds, type LatLng } from './geo';
 import {freshDiscovery,MAX_RESULTS} from './discovery';
@@ -67,10 +68,10 @@ export async function findNearby(uid:string,hash:string,radius:number):Promise<N
 export function watchRelations(kind:Kind,uid:string,field:'from'|'to',onData:(rows:Relation[])=>void,onError:(e:Error)=>void){
   return onSnapshot(query(collection(db(),kind),where(field,'==',uid),limit(100)),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(latestFirst(s.docs.map(d=>({...d.data(),id:d.id} as Relation))));},onError);
 }
-export async function sendLike(from:string,to:string){const store=db(),ref=doc(store,'likes',relationId(from,to));await runTransaction(store,async tx=>{if(!(await tx.get(ref)).exists())tx.set(ref,{from,to,createdAt:serverTimestamp()});});}
+export async function sendLike(from:string,to:string){const store=db(),ref=doc(store,'likes',relationId(from,to));await runTransaction(store,async tx=>{if(!(await tx.get(ref)).exists())tx.set(ref,{from,to,createdAt:serverTimestamp()});});void notifySocial('like',relationId(from,to)).catch(()=>{});}
 export async function removeLike(from:string,to:string){await deleteDoc(doc(db(),'likes',relationId(from,to)));}
-export async function sendRequest(from:string,to:string){const store=db(),ref=doc(store,'requests',relationId(from,to)),reverse=doc(store,'requests',relationId(to,from));await runTransaction(store,async tx=>{const own=await tx.get(ref),incoming=await tx.get(reverse);if(own.exists()||incoming.exists())return;tx.set(ref,{from,to,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});});}
-export async function respond(id:string,status:'accepted'|'declined'){const store=db(),ref=doc(store,'requests',id);await runTransaction(store,async tx=>{const s=await tx.get(ref);if(!s.exists())throw new Error('A solicitação foi cancelada.');if(s.data().status===status)return;if(s.data().status!=='pending')throw new Error('A solicitação já foi respondida.');tx.update(ref,{status,updatedAt:serverTimestamp()});});}
+export async function sendRequest(from:string,to:string){const store=db(),ref=doc(store,'requests',relationId(from,to)),reverse=doc(store,'requests',relationId(to,from));await runTransaction(store,async tx=>{const own=await tx.get(ref),incoming=await tx.get(reverse);if(own.exists()||incoming.exists())return;tx.set(ref,{from,to,status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()});});void notifySocial('request',relationId(from,to)).catch(()=>{});}
+export async function respond(id:string,status:'accepted'|'declined'){const store=db(),ref=doc(store,'requests',id);await runTransaction(store,async tx=>{const s=await tx.get(ref);if(!s.exists())throw new Error('A solicitação foi cancelada.');if(s.data().status===status)return;if(s.data().status!=='pending')throw new Error('A solicitação já foi respondida.');tx.update(ref,{status,updatedAt:serverTimestamp()});});if(status==='accepted')void notifySocial('accepted',id).catch(()=>{});}
 export async function cancelRequest(id:string){const store=db(),ref=doc(store,'requests',id);await runTransaction(store,async tx=>{const s=await tx.get(ref);if(!s.exists())return;if(s.data().status!=='pending')throw new Error('A solicitação já foi respondida.');tx.delete(ref);});}
 export function mutual(sent:Relation[],received:Relation[]){const ids=new Set(received.map(r=>r.from));return sent.filter(r=>ids.has(r.to));}
 

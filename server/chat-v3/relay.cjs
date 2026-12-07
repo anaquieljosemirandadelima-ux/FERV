@@ -2,6 +2,7 @@
 // Device-authenticated transport for direct-device ratchet messages.
 // No server-side decryption, no plaintext fields, no automatic V2 fallback.
 const {createHash,randomBytes}=require('node:crypto');
+const {sha}=require('./push.cjs');
 const assert=(condition,message)=>{if(!condition)throw new Error(message);};
 const exact=(value,keys)=>assert(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...keys].sort().join(','),'Invalid relay fields');
 const uint=(n,max=2147483647)=>Number.isSafeInteger(n)&&n>=1&&n<=max;
@@ -109,12 +110,14 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
   }
   const destination=messagePath(p.targetUid,p.targetDevice,p.messageId),old=await tx.get(destination);
   const envelope={senderUid:uid,senderDevice:actorId,senderProtocolDevice:actor.protocolDeviceId,requestId:p.requestId,messageId:p.messageId,ciphertext:p.ciphertext,createdAt:time,acknowledged:false};
-  if(old){assert(old.senderUid===uid&&old.senderDevice===actorId&&old.requestId===p.requestId&&old.ciphertextHash===hash(p.ciphertext),'Message ID collision');return {messageId:p.messageId,duplicate:true,createdAt:old.createdAt};}
+  if(old){assert(old.senderUid===uid&&old.senderDevice===actorId&&old.requestId===p.requestId&&old.ciphertextHash===hash(p.ciphertext),'Message ID collision');return {messageId:p.messageId,duplicate:true,createdAt:old.createdAt,pushJob:sha(uid+':'+p.targetUid+':'+p.messageId)};}
+  const job=sha(uid+':'+p.targetUid+':'+p.messageId),jobPath='chatV3PushJobs/'+job,existingJob=await tx.get(jobPath);
   const pending=target.pendingInbox??[];assert(pending.length<200,'Recipient inbox full');
   tx.create(destination,{...envelope,ciphertextHash:hash(p.ciphertext)});
   tx.set(targetPath,{...target,pendingInbox:[...pending,{messageId:p.messageId,requestId:p.requestId,createdAt:time}]});
   tx.set('chatV3Wake/'+p.targetUid,{updatedAt:time,revision:randomBytes(16).toString('hex')});
-  return {messageId:p.messageId,duplicate:false,createdAt:time};
+  if(!existingJob)tx.create(jobPath,{target:p.targetUid,actor:uid,requestId:p.requestId,kind:'message',status:'pending',createdAt:time,attempts:0});
+  return {messageId:p.messageId,duplicate:false,createdAt:time,pushJob:job};
  }
  if(operation==='readEnvelope'||operation==='ackEnvelope'){
   const destination=messagePath(uid,actorId,p.messageId),old=await tx.get(destination);

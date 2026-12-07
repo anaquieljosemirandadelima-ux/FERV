@@ -8,6 +8,7 @@ import { friendlyError } from '@/lib/errors';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
+import {NotificationProvider} from '@/context/NotificationProvider';
 import { AuthProvider, useAuth } from '@/context/AuthProvider';
 import { LogoTile } from '@/components/Logo';
 import { GhostButton, Notice } from '@/components/ui';
@@ -48,7 +49,7 @@ function Gate() {
   }
 
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
+    <NotificationProvider><Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.bg }, animation: 'slide_from_right' }}>
       <Stack.Screen name="index" />
       <Stack.Screen name="+not-found" />
       <Stack.Protected guard={status === 'signedOut'}>
@@ -67,7 +68,7 @@ function Gate() {
         <Stack.Screen name="dev/anexos" />
         <Stack.Screen name="dev/abas" />
       </Stack.Protected>
-    </Stack>
+    </Stack></NotificationProvider>
   );
 }
 

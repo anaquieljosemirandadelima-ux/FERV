@@ -269,5 +269,27 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /chatV3Media/{document=**} { allow read, write: if false; }
+
+    match /chatV3PushTokens/{document=**} { allow read, write: if false; }
+    match /chatV3PushAccounts/{document=**} { allow read, write: if false; }
+    match /chatV3PushJobs/{document=**} { allow read, write: if false; }
+    match /users/{uid}/notificationReads/{eventId} {
+      allow get: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 100;
+      allow create, update: if isOwner(uid) && hasAccount()
+        && request.resource.data.keys().hasOnly(['readAt']) && request.resource.data.readAt == request.time
+        && eventId.size() <= 250;
+      allow delete: if isOwner(uid);
+    }
+    match /presence/{uid} {
+      allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true
+        && notBlocked(uid,request.auth.uid) && acceptedPair(uid,request.auth.uid)
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
+      allow list: if false;
+      allow create, update: if isOwner(uid) && hasAccount() && request.resource.data.keys().hasOnly(['visible','activeAt'])
+        && request.resource.data.visible is bool && request.resource.data.activeAt == request.time
+        && (request.resource.data.visible == false || get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
+      allow delete: if isOwner(uid);
+    }
   }
 }

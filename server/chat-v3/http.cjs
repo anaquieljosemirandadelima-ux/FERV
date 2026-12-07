@@ -2,7 +2,7 @@
 // Explicitly gated HTTP adapter. Supply a real Firebase Admin authority at deployment.
 // Do not activate until rate limiting, secure local store, discovery and audit are complete.
 const MAX_BODY=240000;
-function handler(service,{enabled=false,allowedOrigins=[],rateLimit}={}){
+function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push}={}){
  if(enabled&&typeof rateLimit!=='function')throw new Error('Rate limiter required');
  return async function(req,res){
   const origin=req.headers.origin;
@@ -15,7 +15,7 @@ function handler(service,{enabled=false,allowedOrigins=[],rateLimit}={}){
   if(req.method==='OPTIONS'){res.statusCode=204;return res.end();}
   if(!enabled)return send(503,{error:'Chat V3 not enabled'});
   if(req.method!=='POST')return send(405,{error:'Method not allowed'});
-  if(!['/issue','/execute'].includes(req.url))return send(404,{error:'Not found'});
+  if(!['/issue','/execute','/push/register','/push/social'].includes(req.url))return send(404,{error:'Not found'});
   const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization??'')?.[1];
   if(!token)return send(401,{error:'Authentication required'});
   if(!String(req.headers['content-type']??'').startsWith('application/json'))return send(415,{error:'JSON required'});
@@ -31,7 +31,12 @@ function handler(service,{enabled=false,allowedOrigins=[],rateLimit}={}){
     for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>MAX_BODY)return send(413,{error:'Request too large'});parts.push(Buffer.from(chunk));}
     input=JSON.parse(Buffer.concat(parts).toString('utf8'));
    }
+   if(req.url==='/push/register'||req.url==='/push/social'){
+    if(!push)return send(503,{error:'Push unavailable'});
+    return send(200,await (req.url==='/push/register'?push.register(token,input):push.social(token,input)));
+   }
    const result=req.url==='/issue'?await service.issue(token,input.operation,input.actor,input.payload):await service.execute(token,input.challengeId,input.payload,input.signature,input.newSignature);
+   if(result?.pushJob&&push)await push.dispatch(result.pushJob).catch(()=>{});
    return send(200,result);
   }catch{return send(400,{error:'Request refused'});}
  };
