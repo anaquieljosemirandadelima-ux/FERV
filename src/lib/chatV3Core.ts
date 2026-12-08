@@ -143,18 +143,42 @@ export class ChatV3Runtime{
  send(requestId:string,peer:string,text:string){return this.exclusive(()=>this.sendInternal(requestId,peer,text));}
  private async sendInternal(requestId:string,peer:string,text:string,media?:MediaPointer,expectedDevice?:string){
   const client=this.requireClient(),body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
-  const devices=await this.peerDevicesInternal(peer,requestId);
-  if(!devices.length||devices.some(d=>!d.identity))throw new Error('O contato ainda não ativou todos os aparelhos.');
+  const all=await this.peerDevicesInternal(peer,requestId),devices=all.filter(d=>d.identity);
   if(expectedDevice&&(devices.length!==1||devices[0].deviceId!==expectedDevice))throw new Error('Aparelhos mudaram; transferência direta cancelada.');
-  for(const d of devices)await this.trust(peer,d);
   const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:devices.map(d=>d.deviceId),...(media?{media}:{})};
   // Persist the draft before advancing any ratchet. Ciphertext is persisted
   // before network send; retry uses exactly the same ciphertext and ID.
   await this.save(row);
-  try{await this.prepareCopies(row,devices,client);await this.deliver(row);}
+  // Contato ainda sem aparelho com chave publicada: a mensagem fica na fila (relógio) e sai sozinha depois.
+  if(!devices.length)return row;
+  try{for(const d of devices)await this.trust(peer,d);await this.prepareCopies(row,devices,client);await this.deliver(row);}
   catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
   return row;
  }
+ // Reenvia uma mensagem pendente para os aparelhos ativos do contato agora. Sem aparelho pronto, continua na fila sem erro.
+ private async resend(row:LocalChatMessage){
+  try{
+   const devices=(await this.peerDevicesInternal(row.to,row.requestId)).filter(d=>d.identity);
+   if(!devices.length){delete row.error;await this.save(row);return row;}
+   for(const d of devices)await this.trust(row.to,d);
+   const ids=devices.map(d=>d.deviceId);
+   // Aparelhos do contato mudaram desde que a mensagem foi escrita: cifra de novo só para os atuais.
+   row.copies=(row.copies??[]).filter(c=>ids.includes(c.targetDevice));row.targetDevices=ids;
+   await this.prepareCopies(row,devices,this.requireClient());await this.deliver(row);
+  }catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
+  return row;
+ }
+ // Entrega todas as mensagens pendentes desta conversa (ou de todas, sem requestId).
+ flushPending(requestId?:string){return this.exclusive(async()=>{
+  if(!this.client||!this.storage.listMetadataKeys)return 0;
+  const base=requestId?prefix(requestId):'ferv.v3.message.';let after:string|undefined,sent=0;
+  for(;;){const names=await this.storage.listMetadataKeys({prefix:base,...(after?{after}:{}),limit:100});
+   for(const name of names){const raw=await this.storage.getMetadata(name);if(!raw)continue;const row=JSON.parse(raw) as LocalChatMessage;
+    if(row.from===this.uid&&row.status==='pending'&&(!requestId||row.requestId===requestId)){const r=await this.resend(row);if(r.status==='sent')sent++;}}
+   if(names.length<100)break;after=names[names.length-1];
+  }
+  return sent;
+ });}
  private async uploadMedia(requestId:string|null,peer:string|null,devices:RemoteDevice[],file:{data:Uint8Array;name:string;mime:string},albumId:string|null){
   if(file.data.length>MEDIA_MAX||!file.data.length)throw new Error('Limite de arquivo: 2 MB.');
   const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
@@ -166,8 +190,8 @@ export class ChatV3Runtime{
   return media;
  }
  sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){return this.exclusive(async()=>{
-  const devices=await this.peerDevicesInternal(peer,requestId);
-  if(!devices.length||devices.some(d=>!d.identity))throw new Error('Contato indisponível.');
+  const devices=(await this.peerDevicesInternal(peer,requestId)).filter(d=>d.identity);
+  if(!devices.length)throw new Error('O contato ainda não abriu o FERV atualizado. Fotos e arquivos podem ser enviados depois que ele abrir; mensagens de texto já ficam na fila.');
   for(const d of devices)await this.trust(peer,d);
   const media=await this.uploadMedia(requestId,peer,devices,file,albumId);
   return this.sendInternal(requestId,peer,media.name,media);
@@ -245,12 +269,10 @@ export class ChatV3Runtime{
  }
  retry(requestId:string,id:string){return this.exclusive(async()=>{
   const row=await this.get(requestId,this.uid,id);if(!row||row.from!==this.uid||row.status!=='pending')throw new Error('Mensagem não está pendente.');
-  try{const devices=await this.peerDevicesInternal(row.to,requestId);for(const d of devices)if(d.identity)await this.trust(row.to,d);await this.prepareCopies(row,devices,this.requireClient());await this.deliver(row);}
-  catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
-  return row;
+  return this.resend(row);
  });}
  private async deliver(row:LocalChatMessage){
-  const active=await this.peerDevicesInternal(row.to,row.requestId);
+  const active=(await this.peerDevicesInternal(row.to,row.requestId)).filter(d=>d.identity);
   // No silent partial fanout, no sending to newly unverified or revoked devices.
   if(!row.copies?.length||active.length!==row.copies.length||active.some(d=>!row.copies!.some(c=>c.targetDevice===d.deviceId)))throw new Error('Aparelhos mudaram ou envio interrompido. Reenvie como nova mensagem após conferir os aparelhos.');
   for(const d of active)if(!await this.verified(row.to,d))throw new Error('Contato não verificado.');

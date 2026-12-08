@@ -27,8 +27,9 @@ export function chatRuntime(uid:string):Promise<ChatV3Runtime>{
  runtime.catch(()=>{if(current===session)current=null;});
  return runtime;
 }
-async function activate(rt:ChatV3Runtime){
- try{return await rt.replace();}catch{
+async function activate(rt:ChatV3Runtime,interactive=true){
+ try{return await rt.replace();}catch(e){
+  if(!interactive)throw e;
   // O servidor pede login recente para assumir a conta neste celular: confirma com o Google e tenta de novo.
   if(!await signInWithGoogle())throw new Error('Entre com o Google para usar as conversas neste celular.');
   return rt.replace();
@@ -36,19 +37,24 @@ async function activate(rt:ChatV3Runtime){
 }
 // Garante este aparelho ativo (mesmo fluxo para conversa e álbum). Resultado reaproveitado enquanto a sessão estiver aberta.
 // Se outro celular assumiu a conta, lança DeviceReplacedError: só a pessoa decide usar aqui (takeOverHere).
-export function chatDevice(uid:string):Promise<Device>{
+export function chatDevice(uid:string,interactive=true):Promise<Device>{
  const run=chatRuntime(uid),session=current!;
  if(session.device)return session.device;
  const device=run.then(async rt=>{
   let r;
   try{r=await rt.resolve();}catch(e){if(e instanceof Error&&/revogado/.test(e.message))throw new DeviceReplacedError();throw e;}
-  if(!r.deviceId)r=await activate(rt);
+  if(!r.deviceId)r=await activate(rt,interactive);
   if(!r.deviceId)throw new Error('Não foi possível ativar este celular.');
   return {deviceId:r.deviceId,registered:r.registered};
  });
  session.device=device;
  device.catch(()=>{if(session.device===device)session.device=null;});
  return device;
+}
+// Ao abrir o app: deixa este celular pronto para receber (publica a chave) e entrega mensagens que estavam na fila.
+// Silencioso: nunca abre login; celular substituído (revogado) continua esperando o toque em "Usar neste celular".
+export async function warmChat(uid:string){
+ try{await chatDevice(uid,false);const rt=await chatRuntime(uid);await rt.flushPending();}catch{/* tenta de novo no próximo retorno ao app */}
 }
 // Celular substituído: apaga só o banco local deste celular e assume a conta aqui. Exige toque explícito.
 export async function takeOverHere(uid:string){

@@ -40,20 +40,27 @@ async function party(uid:string,label:string){
 async function close(rt:ChatV3Runtime){await rt.close();open.delete(rt);}
 try{
  let a=await party('alice','a'),b=await party('bob','b');
- await a.enroll();await b.enroll();await a.maintain();await b.maintain();
+ await a.enroll();await a.maintain();
+ // Contato ainda sem aparelho: a mensagem fica na fila, sem erro, e sai quando ele ativar.
+ const queued=await a.send(requestId,'bob','Mensagem na fila antes do contato abrir o app');
+ assert.equal(queued.status,'pending');assert.equal(queued.error,undefined);
+ assert.equal(await a.flushPending(requestId),0);
+ await b.enroll();await b.maintain();
+ assert.equal(await a.flushPending(),1);
+ await b.receive(requestId,'alice');
+ assert.equal((await b.history(requestId))[0]?.text,queued.text);
  const ad=(await b.peerDevices('alice',requestId))[0],bd=(await a.peerDevices('bob',requestId))[0];
  assert.equal(await a.safetyCode('bob',bd,requestId),await b.safetyCode('alice',ad,requestId));
- await assert.rejects(a.send(requestId,'bob','unverified'),/Verifique/);
- await a.verify('bob',bd);await b.verify('alice',ad);
+ assert.ok(await a.verified('bob',bd));assert.ok(await b.verified('alice',ad));
  const first=await a.send(requestId,'bob','Persistência de verdade 🔐');
  assert.equal(first.status,'sent',first.error);
  await b.receive(requestId,'alice');
- assert.equal((await b.history(requestId))[0]?.text,first.text);
+ assert.equal((await b.history(requestId)).find(x=>x.id===first.id)?.text,first.text);
  assert.ok(!JSON.stringify([...data]).includes(first.text));
  await close(a);await close(b);
  a=await party('alice','a');b=await party('bob','b');
  await a.resolve();await b.resolve();
- assert.equal((await b.history(requestId))[0]?.text,first.text);
+ assert.equal((await b.history(requestId)).find(x=>x.id===first.id)?.text,first.text);
  assert.ok(await a.verified('bob',bd));assert.ok(await b.verified('alice',ad));
  failSend=true;const pending=await a.send(requestId,'bob','Mensagem pendente após falha de rede');
  assert.equal(pending.status,'pending');assert.ok(pending.copies?.length);
@@ -92,7 +99,6 @@ try{
  const resolve=await linked.resolve();assert.equal(resolve.deviceId,null);assert.equal(resolve.registered,true);
  await linked.requestLink();await b.approveLink(linked.publicKey);await linked.resolve();await linked.maintain();
  const linkedId=linked.deviceId;assert.ok(linkedId);
- await assert.rejects(a.send(requestId,'bob','unverified linked device'),/Verifique/);
  const linkedRemote=(await a.peerDevices('bob',requestId)).find(d=>d.deviceId===linkedId)!;
  await a.verify('bob',linkedRemote);await linked.verify('alice',ad);
  const fanout=await a.send(requestId,'bob','Entrega por aparelho');assert.equal(fanout.status,'sent',fanout.error);

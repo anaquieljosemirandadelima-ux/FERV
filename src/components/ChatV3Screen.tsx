@@ -100,6 +100,8 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   const next=await Promise.all(found.map(async d=>({device:d,verified:await rt.verified(other,d),code:d.identity?await rt.safetyCode(other,d,id):''})));
   if(g!==validity.current)return;setRemotes(next);
   await rt.receive(id,other);
+  // Mensagens na fila (contato ainda sem aparelho pronto ou rede caiu) saem sozinhas assim que der.
+  await rt.flushPending(id);
   const history=await rt.history(id);
   if(g===validity.current){showRows(history);setSynced(true);}
  }
@@ -134,10 +136,10 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:undefined}:x));
   try{
    const {rt,peer:other}=await r.promise;
-   const result=await rt.send(id,other,item.text);
+   await rt.send(id,other,item.text);
    // A partir daqui a mensagem está no histórico cifrado (enviada ou pendente com "tocar para repetir").
    putOutbox(o=>o.filter(x=>x.key!==item.key));
-   if(g===validity.current){showRows(await rt.history(id));if(result.error)setError(result.error);}
+   if(g===validity.current)showRows(await rt.history(id));
   }catch(e){putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:friendlyError(e)}:x));}
  }
  function send(text:string){
@@ -213,7 +215,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
     {mine&&row.media.transport!=='p2p'?<SmallBtn label="Remover do servidor" onPress={()=>void act(async()=>{await runtime!.removeMedia(row.media!);setStatus('Arquivo removido do servidor. Cópias salvas não são apagadas.');})}/>:null}</View>
     {directConfirm===row.media.mediaId?<View style={{gap:6}}><Text style={st.fileMeta}>O outro aparelho precisa estar com a conversa aberta. A conexão direta pode revelar seu IP ao contato.</Text><SmallBtn label="Confirmar conexão direta" onPress={()=>void transfer(row.media!,mine)}/></View>:null}</View>:null}
    {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} selectable onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':'check'} size={14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
-   {row.status==='pending'?<Pressable onPress={()=>void act(async()=>{const result=await runtime!.retry(id,row.id);if(result.error)setError(result.error);showRows(await runtime!.history(id));})}><Text style={st.retry}>Não enviada · tocar para repetir</Text></Pressable>:null}
+   {row.status==='pending'&&row.error?<Pressable onPress={()=>void act(async()=>{await runtime!.retry(id,row.id);showRows(await runtime!.history(id));},false)} accessibilityRole="button"><Text style={st.waiting}>Tentando de novo… · tocar para enviar agora</Text></Pressable>:null}
   </View></Enter></View>;
  }
  const empty=historyReady&&!data.length&&!blocked;
@@ -308,6 +310,7 @@ const st=StyleSheet.create({
  text:{flexGrow:1,flexShrink:1,fontFamily:F.regular,fontSize:16,lineHeight:22,color:C.ink},
  meta:{flexDirection:'row',alignItems:'center',gap:3},time:{fontFamily:F.regular,fontSize:11,color:C.text3},
  retry:{fontFamily:F.bold,fontSize:12,color:C.danger},
+ waiting:{fontFamily:F.medium,fontSize:12,color:'#92400E',opacity:.75},
  fileRow:{flexDirection:'row',alignItems:'center',gap:10},fileIcon:{width:40,height:40,borderRadius:12,backgroundColor:'rgba(255,255,255,.7)',alignItems:'center',justifyContent:'center'},
  fileName:{fontFamily:F.bold,fontSize:15,color:C.ink},fileMeta:{fontFamily:F.regular,fontSize:12,color:C.text3},
  fileActions:{flexDirection:'row',flexWrap:'wrap',gap:6},

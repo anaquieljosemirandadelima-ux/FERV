@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { AppState } from 'react-native';
+import { warmChat } from '@/lib/chatV3Session';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -24,6 +26,14 @@ export default function TabsLayout() {
     })().catch(()=>{});
     return()=>{live=false;};
   },[uid,router]);
+  // Conversas prontas desde a abertura do app: o contato já consegue mandar mensagem, e o que ficou na fila sai sozinho.
+  useEffect(()=>{
+    if(!uid)return;
+    const tick=()=>{if(AppState.currentState==='active')void warmChat(uid);};
+    tick();const timer=setInterval(tick,60000);
+    const sub=AppState.addEventListener('change',s=>{if(s==='active')tick();});
+    return()=>{clearInterval(timer);sub.remove();};
+  },[uid]);
   return (
     <DiscoveryProvider><Tabs
       screenOptions={{ headerShown: false, animation: 'shift' }}
