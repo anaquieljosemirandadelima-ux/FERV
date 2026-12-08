@@ -14,7 +14,7 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CI: 'true'
       EXPO_PUBLIC_FIREBASE_API_KEY: ${{ secrets.EXPO_PUBLIC_FIREBASE_API_KEY || vars.EXPO_PUBLIC_FIREBASE_API_KEY || 'AIzaSyDaYRfPLd5adBk-tWK0v-EuAPtZo_SRoVk' }}
@@ -202,6 +202,28 @@ jobs:
           open('apk/elf-alignment.txt','w').write('\n'.join(bad) or 'ok')
           print(f"::notice title=ELF 16 KB::{n} bibliotecas nativas, {len(bad)} sem alinhamento 16 KB"+(': '+', '.join(b.split('/')[-1] for b in bad[:12]) if bad else ''))
           PY
+      - name: Build x86_64 test copy (emulator only, never distributed)
+        working-directory: android
+        env:
+          FERV_ANDROID_SIGNING: ${{ secrets.FERV_ANDROID_SIGNING }}
+        run: |
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+          cd .. && python3 <<'PY'
+          import os,json,base64,tempfile,subprocess
+          from pathlib import Path
+          env=os.environ
+          s=json.loads(env['FERV_ANDROID_SIGNING'])
+          tools=sorted((Path(env['ANDROID_HOME'])/'build-tools').glob('*/apksigner'),key=lambda p:tuple(int(x) for x in p.parent.name.split('-')[0].split('.')))
+          with tempfile.TemporaryDirectory() as tmp:
+              p=Path(tmp)/'signing.p12'
+              p.write_bytes(base64.b64decode(s['keystore_base64'],validate=True))
+              subprocess.run([str(tools[-1]),'sign','--ks',str(p),'--ks-key-alias',s['alias'],'--ks-pass','env:FERV_KEY_PASSWORD','--key-pass','env:FERV_KEY_PASSWORD','--out','FERV-x86_64-test.apk','android/app/build/outputs/apk/release/app-release.apk'],env=dict(env,FERV_KEY_PASSWORD=s['password']),check=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FERV-emulator-build
+          path: FERV-x86_64-test.apk
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         with:
           name: FERV-APK
@@ -225,7 +247,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: FERV-APK
+          name: FERV-emulator-build
           path: apk
       - name: Enable KVM
         run: |
@@ -242,15 +264,21 @@ jobs:
           script: |
             mkdir -p smoke
             adb logcat -c
-            adb install -r apk/FERV.apk 2>&1 | tee smoke/install.txt
+            adb install -r apk/FERV-x86_64-test.apk 2>&1 | tee smoke/install.txt
             start=$(date +%s%3N); adb shell am start -W -n com.fervo.app/.MainActivity 2>&1 | tee smoke/start.txt
             sleep 30
             adb shell pidof com.fervo.app > smoke/pid.txt || echo "morto" > smoke/pid.txt
             adb exec-out screencap -p > smoke/tela-inicial.png || true
+            adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 && adb pull /sdcard/ui.xml smoke/ui.xml > /dev/null 2>&1 || true
+            echo "::notice title=Emulador textos na tela::$(grep -o 'text="[^"]\+"' smoke/ui.xml 2>/dev/null | sed 's/text=//' | head -n 12 | tr '\n' ' ')"
+            adb shell input keyevent KEYCODE_HOME; sleep 3; adb shell am start -W -n com.fervo.app/.MainActivity 2>&1 | tee smoke/warm.txt
+            adb shell am force-stop com.fervo.app; sleep 2; adb shell am start -W -n com.fervo.app/.MainActivity 2>&1 | tee smoke/cold2.txt; sleep 15
+            echo "::notice title=Emulador tempo de abertura (ms)::fria 1 $(grep -o 'TotalTime: [0-9]*' smoke/start.txt) | quente $(grep -o 'TotalTime: [0-9]*' smoke/warm.txt) | fria 2 $(grep -o 'TotalTime: [0-9]*' smoke/cold2.txt)"
+            adb shell dumpsys meminfo com.fervo.app | grep -E "TOTAL PSS|TOTAL:" | head -n 1 > smoke/mem.txt || true
+            echo "::notice title=Emulador memória::$(cat smoke/mem.txt)"
             adb logcat -d > smoke/logcat.txt || true
             grep -E "FATAL EXCEPTION|ANR in com.fervo.app|Process: com.fervo.app" smoke/logcat.txt > smoke/crashes.txt || true
             echo "::notice title=Emulador install::$(tail -n 1 smoke/install.txt)"
-            echo "::notice title=Emulador abertura::$(grep -E 'TotalTime|WaitTime|Status' smoke/start.txt | tr '\n' ' ')"
             echo "::notice title=Emulador processo após 30 s::$(cat smoke/pid.txt)"
             echo "::notice title=Emulador crashes/ANR::$(wc -l < smoke/crashes.txt) linhas $(head -c 300 smoke/crashes.txt | tr '\n' ' ')"
             echo "::notice title=Emulador ABIs::$(adb shell getprop ro.product.cpu.abilist)"
