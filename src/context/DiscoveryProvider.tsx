@@ -66,13 +66,16 @@ export function DiscoveryProvider({children}:{children:ReactNode}){
   void describePlace(pos.coords.latitude,pos.coords.longitude).then(p=>{if(p&&active(g))setPlace(p);});
   if(!active(g)||(!ask&&Platform.OS!=='web'&&AppState.currentState!=='active'))return;
   const coords:[number,number]=[pos.coords.latitude,pos.coords.longitude],next=discoveryCell(coords);
+  // A busca de pessoas só é refeita quando o lugar muda (ou a pessoa pede); antes cada atualização de GPS
+  // (a cada 60 s) refazia a busca e estourava o limite do servidor (6 buscas a cada 5 min).
+  let moved=ask;
   if(shouldWrite(current.current,next,lastWrite.current)){
    if(ask){await AsyncStorage.removeItem(hideKey);if(!active(g))return;}
-   const saved=await enableDiscovery(uid,coords);
+   const previous=current.current,saved=await enableDiscovery(uid,coords);
    if(!active(g))return;
-   lastWrite.current=Date.now();saveHash(saved);
+   lastWrite.current=Date.now();saveHash(saved);if(saved!==previous)moved=true;
   }
-  if(active(g)){setPendingHide(false);setRevision(x=>x+1);setError(null);}
+  if(active(g)){setPendingHide(false);if(moved)setRevision(x=>x+1);setError(null);}
  }
  function enqueue(fn:(g:number)=>Promise<void>,manual:boolean){
   if(!uid||!visible||lock.current)return Promise.resolve();

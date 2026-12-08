@@ -43,7 +43,7 @@ function LegacyChat({readOnly=false,onReturn}:{readOnly?:boolean;onReturn?:()=>v
  async function preference(next:Preferences){try{await savePreferences(uid,id,next);setPrefs(next);}catch(e){setError(friendlyError(e));}}
  const enabled=!!identity&&!!peerPublic&&verified&&!fatal&&connected;
  return <Screen edges={['top','bottom']}><BackHeader title={name} onBack={()=>router.canGoBack()?router.back():router.replace('/(tabs)/conversas')} right={<GhostButton title="Opções" onPress={()=>setOptions(v=>!v)}/>}/>
- <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
+ <KeyboardAvoidingView style={{flex:1}} behavior="padding">
  {options?<View style={st.options}><GhostButton title={prefs.muted?'Reativar avisos':'Silenciar'} onPress={()=>void preference({...prefs,muted:!prefs.muted})}/><GhostButton title={prefs.archived?'Desarquivar':'Arquivar'} onPress={()=>void preference({...prefs,archived:!prefs.archived})}/>{identity&&peerPublic?<Text selectable style={T.small}>Código de segurança: {safetyCode(identity.publicKey,peerPublic,id)}</Text>:null}</View>:null}
  <ScrollView ref={scroll} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled">
  <Feedback loading={loading} error={error} retry={()=>retry(v=>v+1)}/>

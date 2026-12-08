@@ -47,7 +47,7 @@ export default function EditarPerfil() {
         <Text style={st.title} accessibilityRole="header">Editar perfil</Text>
         <PressScale onPress={() => void save()} disabled={!!invalid || busy} label="Salvar" style={{ padding: 8, opacity: invalid ? 0.4 : 1 }}>{busy ? <ActivityIndicator color={C.yellowDeep} /> : <Text style={st.save}>Salvar</Text>}</PressScale>
       </View>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView contentContainerStyle={st.body} keyboardShouldPersistTaps="handled">
           <Enter kind="up" style={{ gap: 10 }}>
             <Text style={st.h}>Foto</Text>

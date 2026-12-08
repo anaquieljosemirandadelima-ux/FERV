@@ -8,7 +8,7 @@ import { ContactRow } from '@/components/ContactRow';
 import { Icon } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { PressScale, Screen } from '@/components/ui';
-import { TAB_BAR_SPACE } from '@/components/TabBar';
+import { TAB_BAR_SPACE, useTabBarSpace } from '@/components/TabBar';
 import { acceptedContacts, otherParty, requestTime, visibleRelations } from '@/lib/interactions';
 import { normalizeSearch } from '@/lib/discovery';
 import { watchRelationProfile } from '@/lib/social';
@@ -16,6 +16,7 @@ import { C, F } from '@/theme';
 
 // Conversas igual ao protótipo: título grande, botão de solicitações com contador, busca e lista com foto.
 export default function Conversas() {
+  const tabSpace = useTabBarSpace();
   const uid = useAuth().user?.uid ?? '', router = useRouter();
   const [prefs, setPrefs] = useState<Record<string, Preferences>>({}), [archived, setArchived] = useState(false), [q, setQ] = useState(''), [names, setNames] = useState<Record<string, string>>({});
   useEffect(() => { setPrefs({}); if (!uid) return; return watchAllPreferences(uid, setPrefs, () => {}); }, [uid]);
@@ -53,7 +54,7 @@ export default function Conversas() {
       <FlatList
         data={rows}
         keyExtractor={(r) => r.id}
-        contentContainerStyle={{ paddingTop: 6, paddingBottom: TAB_BAR_SPACE + 40 }}
+        contentContainerStyle={{ paddingTop: 6, paddingBottom: tabSpace + 40 }}
         renderItem={({ item, index }) => {
           const other = otherParty(uid, item), p = prefs[item.id];
           return (
@@ -77,7 +78,7 @@ export default function Conversas() {
           </PressScale>
         ) : undefined}
       />
-      {rel.error || blocks.error ? <Text style={st.err}>{rel.error || blocks.error}</Text> : null}
+      {rel.error || blocks.error ? <Text style={[st.err, { bottom: tabSpace + 20 }]}>{rel.error || blocks.error}</Text> : null}
     </Screen>
   );
 }

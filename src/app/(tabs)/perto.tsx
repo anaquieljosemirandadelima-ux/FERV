@@ -10,7 +10,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { FiltersModal, DEFAULT_RADIUS } from '@/components/FiltersModal';
 import { PressScale, Screen } from '@/components/ui';
-import { TAB_BAR_SPACE } from '@/components/TabBar';
+import { useTabBarSpace } from '@/components/TabBar';
 import { distanceText, findNearby, removeLike, sendLike, type Nearby } from '@/lib/social';
 import { DEFAULT_FILTERS, filterNearby, type NearbyFilters } from '@/lib/discovery';
 import { rememberPerson } from '@/lib/personCache';
@@ -18,6 +18,13 @@ import { friendlyError } from '@/lib/errors';
 import { C, F } from '@/theme';
 
 type ChipId = 'all' | 'fav' | 'liked';
+// Cache em memória por conta+lugar+raio, e uma única consulta em andamento por chave (toques rápidos não duplicam).
+const NEARBY_FRESH = 3 * 60 * 1000;
+const nearbyCache = new Map<string, { rows: Nearby[]; at: number }>(), inFlight = new Map<string, Promise<Nearby[]>>();
+function nearbyOnce(key: string, run: () => Promise<Nearby[]>) {
+  const old = inFlight.get(key); if (old) return old;
+  const job = run().finally(() => inFlight.delete(key)); inFlight.set(key, job); return job;
+}
 const CHIPS: { id: ChipId; label: string; icon?: IconName }[] = [
   { id: 'all', label: 'Todos' },
   { id: 'fav', label: 'Favoritos', icon: 'star' },
@@ -26,13 +33,14 @@ const CHIPS: { id: ChipId; label: string; icon?: IconName }[] = [
 
 // "Pessoas por perto" igual ao protótipo: grade de fotos, chips e localização automática (sem botões de ativar/atualizar).
 export default function Perto() {
+  const tabSpace = useTabBarSpace();
   const { user, profile } = useAuth(), uid = user?.uid ?? '';
   const router = useRouter();
   const discovery = useDiscovery(), { hash } = discovery;
   const [radius, setRadius] = useState<number>(DEFAULT_RADIUS), [filters, setFilters] = useState<NearbyFilters>(DEFAULT_FILTERS), [showFilters, setShowFilters] = useState(false);
   const [rows, setRows] = useState<Nearby[]>([]), [error, setError] = useState<string | null>(null), [loading, setLoading] = useState(false), [rev, refresh] = useState(0), [chip, setChip] = useState<ChipId>('all');
   const likes = useRelations('likes', uid), favorites = usePrivateList('favorites', uid), blocks = usePrivateList('blocks', uid);
-  const lock = useRef(false), queryKey = useRef('');
+  const lock = useRef(false), queryKey = useRef(''), lastRev = useRef(0);
   const { width } = useWindowDimensions();
   const tileW = Math.floor((Math.min(width, 600) - 40 - 20) / 3);
 
@@ -41,9 +49,15 @@ export default function Perto() {
     let active = true; setError(null);
     if (!uid || !hash || !profile?.visible) { setRows([]); setLoading(false); return; }
     // Troca de raio ou de lugar invalida o resultado anterior; atualizar a mesma busca mantém a grade.
-    const key = hash + '|' + radius; if (queryKey.current !== key) { queryKey.current = key; setRows([]); }
+    const key = uid + '|' + hash + '|' + radius, force = rev !== lastRev.current; lastRev.current = rev;
+    const cached = nearbyCache.get(key);
+    if (queryKey.current !== key) { queryKey.current = key; setRows(cached?.rows ?? []); }
+    // Resultado recente da mesma busca: mostra na hora, sem gastar consulta do servidor.
+    if (cached && !force && Date.now() - cached.at < NEARBY_FRESH) { setRows(cached.rows); setLoading(false); return; }
     setLoading(true);
-    void findNearby(uid, hash, radius).then((v) => { if (active) setRows(v); }).catch((e) => { if (active) { setRows([]); setError(friendlyError(e)); } }).finally(() => { if (active) setLoading(false); });
+    void nearbyOnce(key, () => findNearby(uid, hash, radius)).then((v) => { nearbyCache.set(key, { rows: v, at: Date.now() }); if (active) setRows(v); })
+      .catch((e) => { if (active) { if (!cached) setRows([]); setError(friendlyError(e) + (cached ? ' Mostrando o último resultado.' : '')); } })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [uid, hash, radius, rev, discovery.revision, profile?.visible]);
 
@@ -109,7 +123,7 @@ export default function Perto() {
         ListHeaderComponent={header}
         ListEmptyComponent={<View>{empty}</View>}
         columnWrapperStyle={{ gap: 10, paddingHorizontal: 20 }}
-        contentContainerStyle={{ gap: 10, paddingBottom: TAB_BAR_SPACE + 40 }}
+        contentContainerStyle={{ gap: 10, paddingBottom: tabSpace + 40 }}
         refreshControl={<RefreshControl refreshing={false} onRefresh={() => { discovery.autoStart(); refresh((v) => v + 1); }} tintColor={C.ink} colors={[C.ink]} />}
         renderItem={({ item, index }) => {
           const liked = likedIds.has(item.uid), distance = distanceText(item);

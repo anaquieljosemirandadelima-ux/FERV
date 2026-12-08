@@ -6,7 +6,7 @@ import { Avatar, useProfile } from '@/components/ContactRow';
 import { Icon, type IconName } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { PressScale, Screen } from '@/components/ui';
-import { TAB_BAR_SPACE } from '@/components/TabBar';
+import { useTabBarSpace } from '@/components/TabBar';
 import type { Activity } from '@/lib/notificationState';
 import { friendlyError } from '@/lib/errors';
 import { C, F } from '@/theme';
@@ -28,6 +28,7 @@ function kind(e: Activity): IconName {
 
 // Notificações igual ao protótipo: grupos Hoje/Ontem, foto com selo do tipo, fundo amarelo claro e ponto quando não lida.
 export default function Notificacoes() {
+  const tabSpace = useTabBarSpace();
   const router = useRouter(), state = useNotificationState();
   const [error, setError] = useState('');
   const sections = ['Hoje', 'Ontem', 'Anteriores'].map((title) => ({ title, data: state.events.filter((e) => group(e.time) === title) })).filter((s) => s.data.length);
@@ -50,7 +51,7 @@ export default function Notificacoes() {
         sections={sections}
         keyExtractor={(e) => e.key}
         stickySectionHeadersEnabled={false}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: TAB_BAR_SPACE + 40 }}
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: tabSpace + 40 }}
         renderSectionHeader={({ section }) => <Text style={st.group}>{section.title}</Text>}
         renderItem={({ item }) => <Enter kind="up" delay={Math.min(n++, 10) * 50}><Row e={item} unread={!state.isRead(item)} onPress={() => open(item)} /></Enter>}
         ListEmptyComponent={state.loading ? <ActivityIndicator color={C.ink} style={{ marginTop: 40 }} /> : <Enter kind="fade" style={st.empty}>

@@ -6,6 +6,7 @@ import { PressScale } from './ui';
 import { watchRelationProfile } from '@/lib/social';
 import { watchPresence } from '@/lib/notificationState';
 import type { PublicProfile } from '@/lib/profile';
+import { rememberPerson } from '@/lib/personCache';
 import { C, F } from '@/theme';
 
 export function shortTime(ms: number) {
@@ -19,7 +20,7 @@ export function shortTime(ms: number) {
 
 export function useProfile(uid: string) {
   const [profile, setProfile] = useState<PublicProfile | null>(null), [checked, setChecked] = useState(false);
-  useEffect(() => { let live = true; setProfile(null); setChecked(false); if (!uid) return; const stop = watchRelationProfile(uid, (p) => { if (live) { setProfile(p); setChecked(true); } }, () => { if (live) { setProfile(null); setChecked(true); } }); return () => { live = false; stop(); }; }, [uid]);
+  useEffect(() => { let live = true; setProfile(null); setChecked(false); if (!uid) return; const stop = watchRelationProfile(uid, (p) => { if (live) { setProfile(p); setChecked(true); if (p) rememberPerson(uid, { profile: p }); } }, () => { if (live) { setProfile(null); setChecked(true); } }); return () => { live = false; stop(); }; }, [uid]);
   return { profile, checked };
 }
 

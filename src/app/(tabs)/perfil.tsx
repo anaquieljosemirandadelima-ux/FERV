@@ -6,7 +6,7 @@ import { useAuth } from '@/context/AuthProvider';
 import { Icon, type IconName } from '@/components/Icon';
 import { GhostButton, PressScale, Screen, Toggle } from '@/components/ui';
 import { Enter } from '@/components/Motion';
-import { TAB_BAR_SPACE } from '@/components/TabBar';
+import { useTabBarSpace } from '@/components/TabBar';
 import {pushSupported,pushEnabled,enablePush,disablePush} from '@/lib/pushNative';
 import {presenceEnabled,setPresencePreference,updatePresence} from '@/lib/notificationState';
 import {isModerator} from '@/lib/moderation';
@@ -17,6 +17,7 @@ import { usePrivateList,Feedback } from '@/components/SocialUI';
 import { C, F, R, S, T } from '@/theme';
 
 export default function Perfil() {
+  const tabSpace = useTabBarSpace();
   const { profile,user,setProfile } = useAuth();
   const router = useRouter();
   const [err, setErr] = useState<string | null>(null);
@@ -53,7 +54,7 @@ export default function Perfil() {
         <Enter kind="drop" style={{flex:1}}><Text style={T.tabTitle} accessibilityRole="header">Perfil</Text></Enter>
         <Enter kind="drop" delay={40}><PressScale onPress={()=>go('/editar-perfil')} label="Editar perfil" style={st.editBtn}><Icon name="edit" size={20} stroke={2.2}/></PressScale></Enter>
       </View>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: S.xl, paddingBottom: TAB_BAR_SPACE + 40, gap: S.lg }}>
+      <ScrollView contentContainerStyle={{ paddingHorizontal: S.xl, paddingBottom: tabSpace + 40, gap: S.lg }}>
         <Enter kind="up">
           <PressScale onPress={()=>router.push({pathname:'/pessoa/[uid]',params:{uid:user.uid}})} label="Ver meu perfil" style={st.card}>
             {profile.photoURL ? <Image source={{ uri: profile.photoURL }} style={st.photo} contentFit="cover" transition={300} accessibilityLabel="Sua foto" />

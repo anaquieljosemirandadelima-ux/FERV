@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, KeyboardAvoidingView, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { C, F, R, S, T } from '@/theme';
 import {useReducedMotion} from '@/lib/useReducedMotion';
@@ -154,12 +154,15 @@ const s2 = StyleSheet.create({
 export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
   return (
     <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={s2.sheetBg} onPress={onClose} accessibilityLabel="Fechar" />
-      <SafeAreaView edges={['bottom']} style={s2.sheet}>
-        <View style={s2.grip} />
-        {title ? <Text style={[T.sheetTitle, { marginBottom: 4 }]}>{title}</Text> : null}
-        {children}
-      </SafeAreaView>
+      {/* Android edge-to-edge: a janela não encolhe com o teclado; o padding mantém os botões acima dele. */}
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <Pressable style={s2.sheetBg} onPress={onClose} accessibilityLabel="Fechar" />
+        <SafeAreaView edges={['bottom']} style={s2.sheet}>
+          <View style={s2.grip} />
+          {title ? <Text style={[T.sheetTitle, { marginBottom: 4 }]}>{title}</Text> : null}
+          {children}
+        </SafeAreaView>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }

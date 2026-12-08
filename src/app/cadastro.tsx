@@ -45,7 +45,7 @@ export default function Cadastro() {
 
   return (
     <Screen edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <ScrollView contentContainerStyle={st.body} keyboardShouldPersistTaps="handled">
           <Text style={[T.tabTitle, { fontSize: 30 }]} accessibilityRole="header">Seu perfil</Text>
           <Text style={T.bodyMuted}>Só mais dois dados para começar. Você pode completar o resto depois.</Text>

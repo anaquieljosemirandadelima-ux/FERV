@@ -1,15 +1,14 @@
-import {resetV3Store} from '@/lib/chatV3Store';
-import {signInWithGoogle} from '@/lib/googleSignIn';
 import {TEXT_SCALE,useSettings} from '@/lib/settings';
-import {useEffect,useRef,useState,type ComponentRef} from 'react';
-import {AppState,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import {AppState,FlatList,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,type NativeScrollEvent,type NativeSyntheticEvent} from 'react-native';
 import {useRouter} from 'expo-router';
 import {Image} from 'expo-image';
 import {useAuth} from '@/context/AuthProvider';
 import {GhostButton,PrimaryButton,PressScale,Screen} from '@/components/ui';
 import {Icon,type IconName} from '@/components/Icon';
 import {Enter} from '@/components/Motion';
-import {openChatV3,type ChatV3Runtime,type LocalChatMessage} from '@/lib/chatV3Runtime';
+import {type ChatV3Runtime,type LocalChatMessage} from '@/lib/chatV3Runtime';
+import {chatRuntime,chatDevice,takeOverHere,DeviceReplacedError} from '@/lib/chatV3Session';
 import {sendDirect,receiveDirect} from '@/lib/p2pTransfer';
 import {type MediaPointer} from '@/lib/mediaCrypto';
 import {ChatCallPanel} from '@/components/ChatCallPanel';
@@ -22,96 +21,129 @@ import {type RemoteDevice} from '@/lib/chatV3Transport';
 import {type CallMode} from '@/lib/callProtocol';
 import {getAcceptedContact,watchPreferences,savePreferences,type Preferences} from '@/lib/chat';
 import {watchRelationProfile} from '@/lib/social';
-import {rememberPerson} from '@/lib/personCache';
+import {rememberPerson,recallPerson} from '@/lib/personCache';
 import {friendlyError} from '@/lib/errors';
+import {peerFromId} from '@/lib/chatIds';
 import {C,F,T} from '@/theme';
 type Link={signingPublicKey:string;expiresAt:number};
 type Remote={device:RemoteDevice;verified:boolean;code:string};
+// Mensagem digitada que ainda não foi gravada no histórico cifrado (aparece na hora, como no WhatsApp).
+type Outgoing={key:string;text:string;createdAt:number;failed?:string};
+type Row={kind:'msg';row:LocalChatMessage}|{kind:'out';out:Outgoing};
 const QUICK=['Oi! Tudo bem?','Bora se ver?','Onde você tá?'];
-let closing:Promise<unknown>=Promise.resolve();
+// Só em memória (somem ao fechar o app): rascunho, última lista exibida e mensagens ainda saindo, por conversa.
+const drafts=new Map<string,string>(),shownRows=new Map<string,LocalChatMessage[]>(),outboxes=new Map<string,Outgoing[]>();
 function dayLabel(t:number){const d=new Date(t),now=new Date(),y=new Date();y.setDate(now.getDate()-1);if(d.toDateString()===now.toDateString())return 'Hoje';if(d.toDateString()===y.toDateString())return 'Ontem';return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'short'});}
 const hhmm=(t:number)=>new Date(t).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+const rowTime=(r:Row)=>r.kind==='msg'?r.row.createdAt:r.out.createdAt;
+const rowKey=(r:Row)=>r.kind==='msg'?r.row.from+':'+r.row.id:r.out.key;
 
 // Conversa igual ao protótipo aprovado. Segurança: criptografia por aparelho; o aparelho do contato é confiado
 // automaticamente na primeira vez (como no WhatsApp). Se a chave mudar depois, o envio trava e a pessoa é avisada.
 export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  const uid=useAuth().user?.uid??'',router=useRouter(),scale=TEXT_SCALE[useSettings().textSize];
- const [runtime,setRuntime]=useState<ChatV3Runtime|null>(null),[peer,setPeer]=useState(''),[name,setName]=useState('Conversa'),[photo,setPhoto]=useState<string|null>(null),[online,setOnline]=useState(false),[seen,setSeen]=useState(''),[registered,setRegistered]=useState(false),[device,setDevice]=useState<string|null>(null);
- const [rows,setRows]=useState<LocalChatMessage[]>([]),[remotes,setRemotes]=useState<Remote[]>([]),[links,setLinks]=useState<Link[]>([]),[own,setOwn]=useState<RemoteDevice[]>([]),[prefs,setPrefs]=useState<Preferences>({muted:false,archived:false});
- const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[draft,setDraft]=useState(''),[status,setStatus]=useState(''),[connected,setConnected]=useState(false),[syncReady,setSyncReady]=useState(false),[options,setOptions]=useState(false),[approval,setApproval]=useState(''),[retry,setRetry]=useState(0),[directStatus,setDirectStatus]=useState(''),[directProgress,setDirectProgress]=useState(0),[directConfirm,setDirectConfirm]=useState<string|null>(null),[preview,setPreview]=useState<PreviewData|null>(null);
- const [attach,setAttach]=useState(false),[call,setCall]=useState<{mode:CallMode;n:number}|null>(null),[showCodes,setShowCodes]=useState(false),[showDevices,setShowDevices]=useState(false);
- const directAbort=useRef<AbortController|null>(null),autoEnroll=useRef(false),allowReset=useRef(false);
- const [replaced,setReplaced]=useState(false);
- const lock=useRef(false),validity=useRef(0),scroll=useRef<ComponentRef<typeof ScrollView>>(null);
+ const guess=peerFromId(id,uid),cached=guess?recallPerson(guess):null;
+ const [runtime,setRuntime]=useState<ChatV3Runtime|null>(null),[peer,setPeer]=useState(guess),[name,setName]=useState(cached?.profile.displayName??''),[photo,setPhoto]=useState<string|null>(cached?.profile.photoURL??null),[online,setOnline]=useState(false),[seen,setSeen]=useState(''),[device,setDevice]=useState<string|null>(null);
+ const [rows,setRows]=useState<LocalChatMessage[]>(()=>shownRows.get(id)??[]),[historyReady,setHistoryReady]=useState(()=>shownRows.has(id)),[outbox,setOutbox]=useState<Outgoing[]>(()=>outboxes.get(id)??[]);
+ const [remotes,setRemotes]=useState<Remote[]>([]),[links,setLinks]=useState<Link[]>([]),[own,setOwn]=useState<RemoteDevice[]>([]),[prefs,setPrefs]=useState<Preferences>({muted:false,archived:false});
+ const [busy,setBusy]=useState(false),[fatal,setFatal]=useState(''),[error,setError]=useState(''),[syncError,setSyncError]=useState(''),[draft,setDraftState]=useState(()=>drafts.get(id)??''),[status,setStatus]=useState(''),[blocked,setBlocked]=useState(false),[synced,setSynced]=useState(false),[options,setOptions]=useState(false),[approval,setApproval]=useState(''),[retry,setRetry]=useState(0),[directStatus,setDirectStatus]=useState(''),[directProgress,setDirectProgress]=useState(0),[directConfirm,setDirectConfirm]=useState<string|null>(null),[preview,setPreview]=useState<PreviewData|null>(null);
+ const [attach,setAttach]=useState(false),[call,setCall]=useState<{mode:CallMode;n:number}|null>(null),[showCodes,setShowCodes]=useState(false),[showDevices,setShowDevices]=useState(false),[replaced,setReplaced]=useState(false),[taking,setTaking]=useState(false),[farFromEnd,setFarFromEnd]=useState(false);
+ const directAbort=useRef<AbortController|null>(null),lock=useRef(false),validity=useRef(0),list=useRef<FlatList<Row>>(null),mountedAt=useRef(Date.now());
+ const syncing=useRef(false),again=useRef(false),maintained=useRef(false);
+ // Promessa que resolve quando este aparelho e o contato estão prontos; quem envia espera por ela em vez de perder o toque.
+ const readyRef=useRef<{promise:Promise<{rt:ChatV3Runtime;peer:string}>;resolve:(v:{rt:ChatV3Runtime;peer:string})=>void;reject:(e:unknown)=>void}|null>(null);
+ const setDraft=useCallback((v:string)=>{setDraftState(v);if(v)drafts.set(id,v);else drafts.delete(id);},[id]);
+ const putOutbox=useCallback((fn:(o:Outgoing[])=>Outgoing[])=>{setOutbox(o=>{const next=fn(o);if(next.length)outboxes.set(id,next);else outboxes.delete(id);return next;});},[id]);
+ const showRows=useCallback((next:LocalChatMessage[])=>{shownRows.set(id,next);setRows(next);setHistoryReady(true);},[id]);
+
  useEffect(()=>{
-  const g=++validity.current;let active=true,instance:ChatV3Runtime|undefined,stop:(()=>void)|undefined;
-  setRuntime(null);setDevice(null);setReplaced(false);setRows([]);setDraft('');setRemotes([]);setLinks([]);setOwn([]);setError('');setConnected(false);setSyncReady(false);setLoading(true);autoEnroll.current=false;
+  const g=++validity.current;let active=true;
   const valid=()=>active&&g===validity.current;
-  const task=closing.catch(()=>{}).then(async()=>{
-   if(!valid()||!uid||!id)return;
-   const contact=await getAcceptedContact(id,uid),other=contact.from===uid?contact.to:contact.from;
-   if(!valid())return;
-   let opened=await openChatV3(uid);instance=opened;if(!valid())return;
-   let resolved;
-   try{resolved=await opened.resolve();}catch(e){
-    // Este celular foi substituído por outro. Só apaga o banco local (histórico e álbuns daqui) depois de um toque da pessoa.
-    if(!(e instanceof Error)||!/revogado/.test(e.message))throw e;
-    if(!allowReset.current){if(valid())setReplaced(true);return;}
-    allowReset.current=false;
-    await opened.close();await resetV3Store(uid);if(!valid())return;
-    opened=await openChatV3(uid);instance=opened;if(!valid())return;resolved=await opened.resolve();
-   }
-   if(!valid())return;
-   setPeer(other);setRuntime(opened);setRegistered(resolved.registered);setDevice(resolved.deviceId);
-   stop=watchRelationProfile(other,p=>{if(valid()){setConnected(!!p);if(p){setName(p.displayName);setPhoto(p.photoURL);rememberPerson(other,{profile:p});}else setRows([]);}},()=>{if(valid()){setConnected(false);setRows([]);setError('Conversa indisponível.');}},()=>{if(valid()){setConnected(false);setRows([]);}});
-  }).catch(e=>{if(valid())setError(friendlyError(e));}).finally(()=>{if(valid())setLoading(false);});
-  return()=>{active=false;++validity.current;directAbort.current?.abort();stop?.();closing=task.then(()=>instance?.close()).catch(()=>{});};
- },[uid,id,retry]);
+  let resolve!:(v:{rt:ChatV3Runtime;peer:string})=>void,reject!:(e:unknown)=>void;
+  const promise=new Promise<{rt:ChatV3Runtime;peer:string}>((a,b)=>{resolve=a;reject=b;});promise.catch(()=>{});
+  readyRef.current={promise,resolve,reject};
+  setFatal('');setReplaced(false);setDevice(null);setSynced(false);setSyncError('');
+  if(!uid||!id){setFatal('Conversa indisponível.');return;}
+  // Em paralelo: confirmação da conversa no servidor, sessão criptográfica (reaproveitada) e histórico local.
+  const contact=getAcceptedContact(id,uid).then(c=>{const other=c.from===uid?c.to:c.from;if(valid())setPeer(other);return other;});
+  const local=chatRuntime(uid).then(async rt=>{if(!valid())return rt;setRuntime(rt);const h=await rt.history(id);if(valid())showRows(h);return rt;});
+  const dev=chatDevice(uid).then(d=>{if(valid())setDevice(d.deviceId);return d;});
+  Promise.all([local,contact,dev]).then(([rt,other])=>{if(valid())resolve({rt,peer:other});}).catch(e=>{
+   if(!valid())return;reject(e);
+   if(e instanceof DeviceReplacedError){setReplaced(true);return;}
+   setFatal(friendlyError(e));
+  });
+  return()=>{active=false;++validity.current;directAbort.current?.abort();reject(new Error('Conversa fechada.'));};
+ },[uid,id,retry,showRows]);
+ useEffect(()=>{
+  if(!peer)return;let live=true;
+  // Cache do Firestore não derruba a conversa: só a resposta do servidor muda o estado.
+  const stop=watchRelationProfile(peer,p=>{if(!live)return;setBlocked(!p);if(p){setName(p.displayName);setPhoto(p.photoURL);rememberPerson(peer,{profile:p});}},()=>{if(live)setBlocked(true);},()=>{});
+  return()=>{live=false;stop();};
+ },[peer]);
  useEffect(()=>{if(!uid||!id)return;return watchPreferences(uid,id,setPrefs,e=>setError(friendlyError(e)));},[uid,id]);
- useEffect(()=>{if(!connected){directAbort.current?.abort();setPreview(null);}const sub=AppState.addEventListener('change',s=>{if(s!=='active')directAbort.current?.abort();});return()=>sub.remove();},[connected]);
+ useEffect(()=>{if(blocked){directAbort.current?.abort();setPreview(null);}const sub=AppState.addEventListener('change',s=>{if(s!=='active')directAbort.current?.abort();});return()=>sub.remove();},[blocked]);
  useEffect(()=>{setOnline(false);setSeen('');if(!peer)return;return watchSeen(peer,v=>{setOnline(v.online);setSeen(seenText(v));});},[peer]);
- async function update(rt:ChatV3Runtime,other:string,receive=true){
+ async function update(rt:ChatV3Runtime,other:string){
   const g=validity.current;
-  await rt.maintain();
-  const list=await rt.peerDevices(other,id);
+  if(!maintained.current){await rt.maintain();maintained.current=true;}
+  const found=await rt.peerDevices(other,id);
   // Confiança automática no primeiro uso. verify() fixa a chave; se mudar depois, verified()/verify() lançam erro e o envio fica bloqueado.
-  for(const d of list)if(d.identity&&!await rt.verified(other,d))await rt.verify(other,d);
-  const next=await Promise.all(list.map(async d=>({device:d,verified:await rt.verified(other,d),code:d.identity?await rt.safetyCode(other,d,id):''})));
+  for(const d of found)if(d.identity&&!await rt.verified(other,d))await rt.verify(other,d);
+  const next=await Promise.all(found.map(async d=>({device:d,verified:await rt.verified(other,d),code:d.identity?await rt.safetyCode(other,d,id):''})));
   if(g!==validity.current)return;setRemotes(next);
-  if(receive)await rt.receive(id,other);
+  await rt.receive(id,other);
   const history=await rt.history(id);
-  if(g===validity.current){setRows(history);setSyncReady(true);}
+  if(g===validity.current){showRows(history);setSynced(true);}
  }
+ // Sincronização em segundo plano: nunca bloqueia o envio, nunca apaga a lista; se falhar, mostra um aviso discreto.
+ const sync=useCallback(()=>{
+  const r=readyRef.current;if(!r)return;
+  if(syncing.current){again.current=true;return;}
+  syncing.current=true;const g=validity.current;
+  void r.promise.then(({rt,peer:other})=>update(rt,other)).then(()=>{if(g===validity.current)setSyncError('');},e=>{if(g===validity.current&&!(e instanceof DeviceReplacedError))setSyncError(friendlyError(e));}).finally(()=>{syncing.current=false;if(again.current&&g===validity.current){again.current=false;sync();}});
+ // eslint-disable-next-line react-hooks/exhaustive-deps
+ },[id]);
+ useEffect(()=>{
+  if(!runtime||!device||!peer||blocked)return;
+  const tick=()=>{if(AppState.currentState==='active'||Platform.OS==='web')sync();};
+  tick();const timer=setInterval(tick,30000);
+  const wake=watchChatWake(uid,tick,()=>{});
+  const sub=AppState.addEventListener('change',state=>{if(state==='active')tick();});
+  return()=>{clearInterval(timer);wake();sub.remove();};
+ },[runtime,device,peer,blocked,id,uid,sync]);
  async function act(fn:()=>Promise<void>,visible=true){
   if(lock.current)return;lock.current=true;const g=validity.current;if(visible)setBusy(true);setError('');
   try{await fn();}catch(e){if(g===validity.current)setError(friendlyError(e));}finally{lock.current=false;if(g===validity.current)setBusy(false);}
  }
- // Primeiro aparelho da conta: ativa sozinho, sem botão.
- useEffect(()=>{if(!runtime||device||loading||autoEnroll.current)return;autoEnroll.current=true;void act(activate);},[runtime,device,registered,loading]);
- useEffect(()=>{
-  if(!runtime||!device||!peer||!connected)return;
-  const tick=()=>{if(AppState.currentState==='active'||Platform.OS==='web')void act(async()=>{try{await update(runtime,peer);}catch(e){setSyncReady(false);setRows([]);throw e;}},false);};
-  tick();const timer=setInterval(tick,30000);
-  const wake=watchChatWake(uid,tick,()=>{setSyncReady(false);setRows([]);});
-  const sub=AppState.addEventListener('change',state=>{if(state==='active')tick();else{setRows([]);setSyncReady(false);}});
-  return()=>{clearInterval(timer);wake();sub.remove();};
- },[runtime,device,peer,connected,id,uid]);
- useEffect(()=>{if(rows.length)requestAnimationFrame(()=>scroll.current?.scrollToEnd({animated:true}));},[rows.length]);
- async function activate(){if(!runtime)return;let r;try{r=await runtime.replace();}catch{
-  // O servidor pede login recente para trocar de celular: confirma com o Google e tenta de novo.
-  if(!await signInWithGoogle())throw new Error('Entre com o Google para usar as conversas neste celular.');r=await runtime.replace();}
- setRegistered(r.registered);setDevice(r.deviceId);}
- async function resolve(){if(!runtime)return;const r=await runtime.resolve();setRegistered(r.registered);setDevice(r.deviceId);}
+ async function takeOver(){setTaking(true);try{await takeOverHere(uid);setRetry(v=>v+1);}catch(e){setFatal(friendlyError(e));}finally{setTaking(false);}}
  async function refreshDevices(){if(!runtime)return;const a=await runtime.listOwnDevices(),b=await runtime.listLinks();setOwn(a.devices);setLinks(b.links);}
  async function preference(p:Preferences){await savePreferences(uid,id,p);setPrefs(p);}
  async function transfer(media:MediaPointer,send:boolean){if(!runtime||directAbort.current)return;const control=new AbortController();directAbort.current=control;setDirectConfirm(null);setDirectProgress(0);setDirectStatus(send?'Aguardando aceite no outro aparelho…':'Conectando ao outro aparelho…');try{await (send?sendDirect(runtime,id,peer,media,control.signal,setDirectProgress):receiveDirect(runtime,id,peer,media,control.signal,setDirectProgress));setDirectStatus('Transferência direta concluída.');}catch(e){setDirectStatus(friendlyError(e));}finally{directAbort.current=null;}}
- async function send(text:string){
-  if(!runtime||!text.trim())return;
-  await act(async()=>{try{const result=await runtime.send(id,peer,text);setDraft(d=>d===text||d.trim()===text?'':d);if(result.error)setError(result.error);}finally{setRows(await runtime.history(id));}});
+ // Envio: a bolha aparece na hora com relógio; só vira "enviada" depois que o servidor aceitou o envelope cifrado.
+ // Cada toque é uma mensagem própria; o núcleo cifra e envia em fila, na ordem.
+ async function deliver(item:Outgoing){
+  const r=readyRef.current,g=validity.current;if(!r)return;
+  putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:undefined}:x));
+  try{
+   const {rt,peer:other}=await r.promise;
+   const result=await rt.send(id,other,item.text);
+   // A partir daqui a mensagem está no histórico cifrado (enviada ou pendente com "tocar para repetir").
+   putOutbox(o=>o.filter(x=>x.key!==item.key));
+   if(g===validity.current){showRows(await rt.history(id));if(result.error)setError(result.error);}
+  }catch(e){putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:friendlyError(e)}:x));}
  }
- const ready=!!runtime&&!!device&&connected&&syncReady&&remotes.length>0&&remotes.every(d=>d.verified);
- const waitingPeer=!!runtime&&!!device&&connected&&syncReady&&remotes.length===0;
- const presence=seen||(prefs.muted?'Silenciada':'Conversa protegida');
+ function send(text:string){
+  const body=text.trim();if(!body)return;
+  const item:Outgoing={key:'out:'+Date.now()+':'+Math.random().toString(36).slice(2),text:body,createdAt:Date.now()};
+  putOutbox(o=>[...o,item]);setDraft('');
+  requestAnimationFrame(()=>list.current?.scrollToOffset({offset:0,animated:true}));
+  void deliver(item);
+ }
+ const ready=!!runtime&&!!device&&!blocked&&remotes.length>0&&remotes.every(d=>d.verified);
+ const waitingPeer=!!device&&synced&&!blocked&&remotes.length===0;
+ const presence=blocked?'Conversa indisponível':seen||(prefs.muted?'Silenciada':'Conversa protegida');
+ const canWrite=!replaced&&!blocked;
  const menu:[IconName,string,()=>void,boolean?][]=[
   ['phone','Ligar por áudio',()=>{setOptions(false);setCall({mode:'audio',n:Date.now()});}],
   [prefs.muted?'bell':'belloff',prefs.muted?'Reativar avisos':'Silenciar',()=>{setOptions(false);void act(()=>preference({...prefs,muted:!prefs.muted}));}],
@@ -120,50 +152,71 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   ['devices','Meus aparelhos',()=>{setOptions(false);setShowDevices(true);void act(refreshDevices);}],
   ['revoke','Histórico anterior',()=>{setOptions(false);onArchive();}],
  ];
- let lastDay='';
- return <Screen edges={['top','bottom']}>
- <View style={st.header}>
-  <PressScale onPress={()=>router.canGoBack()?router.back():router.replace('/(tabs)/conversas')} label="Voltar" style={st.icon}><Icon name="back" size={26} stroke={2.2}/></PressScale>
-  <Pressable onPress={()=>peer&&router.push({pathname:'/pessoa/[uid]',params:{uid:peer}})} style={st.who} accessibilityRole="button" accessibilityLabel={'Ver perfil de '+name}>
-   <View>{photo?<Image source={{uri:photo}} style={st.avatar} contentFit="cover" transition={250}/>:<View style={[st.avatar,st.noPhoto]}><Icon name="user" size={22} color={C.muted}/></View>}{online?<View style={st.dot}/>:null}</View>
-   <View style={{flex:1,minWidth:0}}><Text style={st.name} numberOfLines={1}>{name}</Text><Text style={[st.presence,online?{color:'#16A34A',fontFamily:F.bold}:null]} numberOfLines={1}>{presence}</Text></View>
-  </Pressable>
-  <PressScale onPress={()=>setCall({mode:'video',n:Date.now()})} disabled={!ready} label="Chamada de vídeo" style={[st.icon,!ready?{opacity:.4}:null]}><Icon name="video" size={24}/></PressScale>
-  <PressScale onPress={()=>setOptions(v=>!v)} label="Mais opções" style={[st.more,options?{backgroundColor:C.field}:null]}><View style={st.dots}>{[0,1,2].map(i=><View key={i} style={st.dotSm}/>)}</View></PressScale>
- </View>
- {options?<><Pressable style={st.backdrop} onPress={()=>setOptions(false)} accessibilityLabel="Fechar menu"/><View style={st.menuAnchor}><Enter kind="drop" style={st.menu}>{menu.map(([icon,label,run],i)=><Enter key={label} kind="rise" delay={i*35}><Pressable onPress={run} style={({pressed})=>[st.menuItem,pressed?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="menuitem"><View style={st.menuIcon}><Icon name={icon} size={18}/></View><Text style={st.menuText}>{label}</Text></Pressable></Enter>)}</Enter></View></>:null}
- {runtime&&device?<ChatCallPanel runtime={runtime} requestId={id} peer={peer} name={name} remotes={remotes} ready={ready} disabled={busy||!!directAbort.current} request={call} hideButtons/>:null}
- <KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':undefined} style={{flex:1}}>
- <ScrollView ref={scroll} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled">
- {loading||(runtime&&!device&&busy)?<Text style={st.system}>Abrindo conversa protegida…</Text>:null}
- {error?<Enter kind="drop" style={st.alert}><Text style={st.alertText}>{error}</Text><PressScale onPress={()=>{setError('');setRetry(v=>v+1);}} label="Tentar novamente" style={st.alertBtn}><Text style={st.alertBtnText}>Tentar novamente</Text></PressScale></Enter>:null}
- {status?<Text style={st.system}>{status}</Text>:null}
- {directStatus?<View style={st.alert}><Text style={st.alertText}>{directStatus} {Math.round(directProgress*100)}%</Text>{directAbort.current?<GhostButton title="Cancelar" onPress={()=>directAbort.current?.abort()}/>:null}</View>:null}
- {!loading&&replaced?<Enter kind="up" style={st.card}><Text style={st.cardTitle}>Suas conversas estão em outro celular</Text><Text style={st.cardText}>Usar aqui desativa o outro celular. O histórico salvo só neste celular será apagado.</Text><PrimaryButton title="Usar neste celular" onPress={()=>{allowReset.current=true;setReplaced(false);setRetry(v=>v+1);}}/></Enter>:null}
- {!loading&&runtime&&!device&&!busy&&error?<Enter kind="up" style={st.card}><Text style={st.cardTitle}>Não deu para abrir a conversa</Text><Text style={st.cardText}>Confira a internet e tente de novo.</Text><PrimaryButton title="Tentar de novo" onPress={()=>{autoEnroll.current=false;setError('');void act(activate);}}/></Enter>:null}
- {waitingPeer?<Text style={st.system}>{name} ainda não abriu a nova versão do FERV. A mensagem pode ser enviada assim que abrir.</Text>:null}
- {runtime&&device&&connected&&!syncReady&&!error?<Text style={st.system}>Sincronizando…</Text>:null}
- {syncReady&&ready&&!rows.length?<Enter kind="fade"><Text style={st.emptyChat}>Conversa protegida. Diga um oi! 👋</Text></Enter>:null}
- {(syncReady?rows:[]).map((row,index)=>{const mine=row.from===uid,day=dayLabel(row.createdAt),showDay=day!==lastDay;lastDay=day;return <View key={row.from+':'+row.id}>
+ // Lista invertida (mais nova embaixo, virtualizada): o teclado e as novas mensagens não fazem a conversa pular.
+ const data=useMemo<Row[]>(()=>{
+  if(blocked)return [];
+  const all:Row[]=[...rows.map(row=>({kind:'msg' as const,row})),...outbox.map(out=>({kind:'out' as const,out}))];
+  return all.sort((a,b)=>rowTime(a)-rowTime(b)).reverse();
+ },[rows,outbox,blocked]);
+ const onScroll=(e:NativeSyntheticEvent<NativeScrollEvent>)=>{const far=e.nativeEvent.contentOffset.y>400;if(far!==farFromEnd)setFarFromEnd(far);};
+ function renderRow({item,index}:{item:Row;index:number}){
+  const older=data[index+1],day=dayLabel(rowTime(item)),showDay=!older||dayLabel(rowTime(older))!==day;
+  const fresh=rowTime(item)>mountedAt.current;
+  if(item.kind==='out'){const o=item.out;return <View>
+   {showDay?<Text style={st.day}>{day}</Text>:null}
+   <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,{justifyContent:'flex-end'}]}><View style={[st.bubble,st.mine]}>
+    <View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{o.text}</Text><View style={st.meta}><Text style={[st.time,{color:'#92400E'}]}>{hhmm(o.createdAt)}</Text><Icon name={o.failed?'info':'clock'} size={14} color={o.failed?C.danger:'#92400E'} stroke={2.2}/></View></View>
+    {o.failed?<Pressable onPress={()=>void deliver(o)} accessibilityRole="button"><Text style={st.retry}>Não enviada · {o.failed} · tocar para repetir</Text></Pressable>:null}
+   </View></Enter></View>;}
+  const row=item.row,mine=row.from===uid;
+  return <View>
   {showDay?<Text style={st.day}>{day}</Text>:null}
-  <Enter kind="up" delay={Math.max(0,Math.min(8,index-rows.length+8))*25} style={[st.line,mine?{justifyContent:'flex-end'}:null]}>
+  <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,mine?{justifyContent:'flex-end'}:null]}>
   <View style={[st.bubble,mine?st.mine:st.theirs]}>
    {row.media?<View style={{gap:8}}><View style={st.fileRow}><View style={st.fileIcon}><Icon name={row.media.mime.startsWith('image/')?'img':row.media.mime.startsWith('audio/')?'mic':row.media.mime.startsWith('video/')?'video':'file'} size={20}/></View><View style={{flex:1}}><Text style={st.fileName} numberOfLines={1}>{row.media.name||'Arquivo'}</Text><Text style={st.fileMeta}>{Math.ceil(row.media.bytes/1024)} KB{row.media.transport==='p2p'?' · direto':''}</Text></View></View>
     <View style={st.fileActions}><SmallBtn label="Abrir" onPress={()=>void act(async()=>{const bytes=await runtime!.downloadMedia(row.media!);setPreview({data:bytes,name:row.media!.name,mime:row.media!.mime});})}/>
     {row.media.transport==='p2p'?<><SmallBtn label={mine?'Transmitir':'Receber'} onPress={()=>setDirectConfirm(row.media!.mediaId)}/><SmallBtn label="Apagar cópia" onPress={()=>void act(async()=>{await runtime!.removeDirectLocal(row.media!);setStatus('Cópia local apagada.');})}/></>:null}
     {mine&&row.media.transport!=='p2p'?<SmallBtn label="Remover do servidor" onPress={()=>void act(async()=>{await runtime!.removeMedia(row.media!);setStatus('Arquivo removido do servidor. Cópias salvas não são apagadas.');})}/>:null}</View>
     {directConfirm===row.media.mediaId?<View style={{gap:6}}><Text style={st.fileMeta}>O outro aparelho precisa estar com a conversa aberta. A conexão direta pode revelar seu IP ao contato.</Text><SmallBtn label="Confirmar conexão direta" onPress={()=>void transfer(row.media!,mine)}/></View>:null}</View>:null}
-   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':'checks'} size={14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
-   {row.status==='pending'?<Pressable onPress={()=>void act(async()=>{const result=await runtime!.retry(id,row.id);if(result.error)setError(result.error);setRows(await runtime!.history(id));})}><Text style={st.retry}>Não enviada · tocar para repetir</Text></Pressable>:null}
-  </View></Enter></View>;})}
- </ScrollView>
- {ready&&runtime?<View style={st.composerWrap}>
-  {!rows.length&&!draft?<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.quick}>{QUICK.map((q,i)=><Enter key={q} kind="up" delay={i*40}><PressScale onPress={()=>void send(q)} label={q} style={st.quickChip}><Text style={st.quickText}>{q}</Text></PressScale></Enter>)}</ScrollView>:null}
-  {attach?<Enter kind="up"><ChatMediaActions open disabled={busy||!!directAbort.current} direct={remotes.length===1} onDirect={async(file:PickedMedia)=>{if(lock.current)throw Error('Aguarde a operação atual.');await act(async()=>{const row=await runtime.directMedia(id,peer,file);setRows(await runtime.history(id));if(row.error)throw Error(row.error);setDirectStatus('Convite enviado. Toque em Transmitir no arquivo e peça ao contato para receber.');});}} onSend={async(file:PickedMedia)=>{if(lock.current)throw new Error('Aguarde a operação atual.');await act(async()=>{const row=await runtime.sendMedia(id,peer,file);setRows(await runtime.history(id));if(row.error)throw new Error(row.error);});}}/></Enter>:null}
+   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':'check'} size={14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
+   {row.status==='pending'?<Pressable onPress={()=>void act(async()=>{const result=await runtime!.retry(id,row.id);if(result.error)setError(result.error);showRows(await runtime!.history(id));})}><Text style={st.retry}>Não enviada · tocar para repetir</Text></Pressable>:null}
+  </View></Enter></View>;
+ }
+ const empty=historyReady&&!data.length&&!blocked;
+ return <Screen edges={['top','bottom']}>
+ <View style={st.header}>
+  <PressScale onPress={()=>router.canGoBack()?router.back():router.replace('/(tabs)/conversas')} label="Voltar" style={st.icon}><Icon name="back" size={26} stroke={2.2}/></PressScale>
+  <Pressable onPress={()=>peer&&router.push({pathname:'/pessoa/[uid]',params:{uid:peer}})} style={st.who} accessibilityRole="button" accessibilityLabel={'Ver perfil de '+(name||'contato')}>
+   <View>{photo?<Image source={{uri:photo}} style={st.avatar} contentFit="cover" transition={150}/>:<View style={[st.avatar,st.noPhoto]}><Icon name="user" size={22} color={C.muted}/></View>}{online?<View style={st.dot}/>:null}</View>
+   <View style={{flex:1,minWidth:0}}>{name?<Text style={st.name} numberOfLines={1}>{name}</Text>:<View style={st.namePh}/>}<Text style={[st.presence,online?{color:'#16A34A',fontFamily:F.bold}:null]} numberOfLines={1}>{presence}</Text></View>
+  </Pressable>
+  <PressScale onPress={()=>setCall({mode:'video',n:Date.now()})} disabled={!ready} label="Chamada de vídeo" style={[st.icon,!ready?{opacity:.4}:null]}><Icon name="video" size={24}/></PressScale>
+  <PressScale onPress={()=>setOptions(v=>!v)} label="Mais opções" style={[st.more,options?{backgroundColor:C.field}:null]}><View style={st.dots}>{[0,1,2].map(i=><View key={i} style={st.dotSm}/>)}</View></PressScale>
+ </View>
+ {options?<><Pressable style={st.backdrop} onPress={()=>setOptions(false)} accessibilityLabel="Fechar menu"/><View style={st.menuAnchor}><Enter kind="drop" style={st.menu}>{menu.map(([icon,label,run],i)=><Enter key={label} kind="rise" delay={i*35}><Pressable onPress={run} style={({pressed})=>[st.menuItem,pressed?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="menuitem"><View style={st.menuIcon}><Icon name={icon} size={18}/></View><Text style={st.menuText}>{label}</Text></Pressable></Enter>)}</Enter></View></>:null}
+ {runtime&&device?<ChatCallPanel runtime={runtime} requestId={id} peer={peer} name={name} remotes={remotes} ready={ready} disabled={busy||!!directAbort.current} request={call} hideButtons/>:null}
+ {/* Android edge-to-edge: a janela não encolhe com o teclado, então o padding mantém o campo logo acima dele. */}
+ <KeyboardAvoidingView behavior="padding" style={{flex:1}}>
+ <View style={st.notices}>
+ {fatal?<Enter kind="drop" style={st.alert}><Text style={st.alertText}>{fatal}</Text><PressScale onPress={()=>setRetry(v=>v+1)} label="Tentar novamente" style={st.alertBtn}><Text style={st.alertBtnText}>Tentar novamente</Text></PressScale></Enter>:null}
+ {error?<Enter kind="drop" style={st.alert}><Text style={st.alertText}>{error}</Text><PressScale onPress={()=>setError('')} label="Fechar aviso" style={st.alertBtn}><Text style={st.alertBtnText}>OK</Text></PressScale></Enter>:null}
+ {syncError&&!fatal?<Pressable onPress={sync} accessibilityRole="button"><Text style={st.system}>Sem sincronizar agora ({syncError}). Tocar para tentar de novo.</Text></Pressable>:null}
+ {status?<Text style={st.system}>{status}</Text>:null}
+ {directStatus?<View style={st.alert}><Text style={st.alertText}>{directStatus} {Math.round(directProgress*100)}%</Text>{directAbort.current?<GhostButton title="Cancelar" onPress={()=>directAbort.current?.abort()}/>:null}</View>:null}
+ {replaced?<Enter kind="up" style={st.card}><Text style={st.cardTitle}>Suas conversas estão em outro celular</Text><Text style={st.cardText}>Usar aqui desativa o outro celular. O histórico salvo só neste celular será apagado.</Text><PrimaryButton title="Usar neste celular" loading={taking} onPress={()=>void takeOver()}/></Enter>:null}
+ {waitingPeer?<Text style={st.system}>{name||'O contato'} ainda não abriu a nova versão do FERV. A mensagem sai assim que abrir.</Text>:null}
+ </View>
+ {empty?<View style={{flex:1}}>{!fatal&&!replaced?<Enter kind="fade"><Text style={st.emptyChat}>Conversa protegida. Diga um oi! 👋</Text></Enter>:null}</View>
+ :<FlatList ref={list} inverted data={data} keyExtractor={rowKey} renderItem={renderRow} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" onScroll={onScroll} scrollEventThrottle={64} initialNumToRender={20} maxToRenderPerBatch={20} windowSize={11}
+   ListFooterComponent={!historyReady&&!fatal?<Text style={st.system}>Carregando mensagens…</Text>:undefined}/>}
+ {farFromEnd?<PressScale onPress={()=>list.current?.scrollToOffset({offset:0,animated:true})} label="Ir para o fim" style={st.toEnd}><View style={{transform:[{rotate:'-90deg'}]}}><Icon name="back" size={20} stroke={2.4}/></View></PressScale>:null}
+ {canWrite?<View style={st.composerWrap}>
+  {empty&&!draft?<ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={st.quick}>{QUICK.map((q,i)=><Enter key={q} kind="up" delay={i*40}><PressScale onPress={()=>send(q)} label={q} style={st.quickChip}><Text style={st.quickText}>{q}</Text></PressScale></Enter>)}</ScrollView>:null}
+  {attach&&runtime&&device?<Enter kind="up"><ChatMediaActions open disabled={busy||!!directAbort.current} direct={remotes.length===1} onDirect={async(file:PickedMedia)=>{if(lock.current)throw Error('Aguarde a operação atual.');await act(async()=>{const row=await runtime.directMedia(id,peer,file);showRows(await runtime.history(id));if(row.error)throw Error(row.error);setDirectStatus('Convite enviado. Toque em Transmitir no arquivo e peça ao contato para receber.');});}} onSend={async(file:PickedMedia)=>{if(lock.current)throw new Error('Aguarde a operação atual.');await act(async()=>{const row=await runtime.sendMedia(id,peer,file);showRows(await runtime.history(id));if(row.error)throw new Error(row.error);});}}/></Enter>:null}
   <View style={st.composer}>
    <PressScale onPress={()=>setAttach(v=>!v)} label={attach?'Fechar anexos':'Anexar'} style={[st.icon,{transform:[{rotate:attach?'45deg':'0deg'}]}]}><Icon name="plus" size={26} stroke={2.2}/></PressScale>
    <View style={st.inputBox}><Icon name="smile" size={22} color={C.text2}/><TextInput value={draft} onChangeText={setDraft} maxLength={2000} multiline placeholder="Mensagem" placeholderTextColor={C.muted} style={st.input} onFocus={()=>setAttach(false)} accessibilityLabel="Mensagem"/></View>
-   {draft.trim()?<Enter kind="pop"><PressScale onPress={()=>void send(draft)} disabled={busy} label="Enviar" style={st.sendBtn}><Icon name="send" size={22} stroke={2.2}/></PressScale></Enter>
+   {draft.trim()?<Enter kind="pop"><PressScale onPress={()=>send(draft)} label="Enviar" style={st.sendBtn}><Icon name="send" size={22} stroke={2.2}/></PressScale></Enter>
    :<PressScale onPress={()=>setAttach(true)} label="Gravar áudio" style={st.sendBtn}><Icon name="mic" size={22} stroke={2.2}/></PressScale>}
   </View>
  </View>:null}
@@ -185,7 +238,9 @@ const st=StyleSheet.create({
  who:{flex:1,minWidth:0,flexDirection:'row',alignItems:'center',gap:10},
  avatar:{width:44,height:44,borderRadius:22,backgroundColor:C.field},noPhoto:{alignItems:'center',justifyContent:'center'},
  dot:{position:'absolute',right:-1,bottom:-1,width:14,height:14,borderRadius:7,backgroundColor:C.online,borderWidth:2.5,borderColor:C.bg},
- name:{fontFamily:F.heavy,fontSize:17,color:C.ink},presence:{fontFamily:F.regular,fontSize:13,color:C.text2},
+ name:{fontFamily:F.heavy,fontSize:17,color:C.ink},namePh:{width:120,height:16,borderRadius:8,backgroundColor:C.field,marginVertical:2},
+ notices:{paddingHorizontal:12,paddingTop:6,gap:6},
+ toEnd:{position:'absolute',right:14,bottom:84,width:40,height:40,borderRadius:20,backgroundColor:C.bg,borderWidth:1,borderColor:C.line,alignItems:'center',justifyContent:'center',elevation:4,shadowColor:C.ink,shadowOpacity:.12,shadowRadius:8,shadowOffset:{width:0,height:3}},presence:{fontFamily:F.regular,fontSize:13,color:C.text2},
  backdrop:{position:'absolute',left:0,right:0,top:0,bottom:0,zIndex:5},
  menuAnchor:{height:0,zIndex:6},
  menu:{position:'absolute',right:10,top:4,width:240,padding:6,borderRadius:22,borderWidth:1,borderColor:C.line,backgroundColor:C.bg,shadowColor:C.ink,shadowOpacity:.16,shadowRadius:22,shadowOffset:{width:0,height:8},elevation:10},

@@ -18,6 +18,11 @@ export const TABS: { route: string; label: string; icon: IconName }[] = [
 
 const PILL_W = 50;
 export const TAB_BAR_SPACE = 68 + 22; // altura da barra + distância da borda (sem a área segura)
+// Distância da barra até a borda: 22 como no protótipo, mas sem somar a área do sistema por inteiro
+// (com navegação por 3 botões a barra ficava alta demais, com conteúdo aparecendo embaixo dela).
+export const barBottom = (inset: number) => Math.max(22, inset + 8);
+/** Espaço que as listas das abas precisam deixar no fim para nada ficar atrás da barra. */
+export function useTabBarSpace() { const insets = useSafeAreaInsets(); return 68 + barBottom(insets.bottom); }
 
 type Props = {
   activeRoute: string;
@@ -39,7 +44,7 @@ export function TabBar({ activeRoute, onSelect, badges = {} }: Props) {
   }, [index, slot, x,pillWidth,reduced]);
 
   return (
-    <View style={[st.wrap, { bottom: 22 + insets.bottom }]} accessibilityRole="tablist" onLayout={(e) => setW(e.nativeEvent.layout.width)}>
+    <View style={[st.wrap, { bottom: barBottom(insets.bottom) }]} accessibilityRole="tablist" onLayout={(e) => setW(e.nativeEvent.layout.width)}>
       {slot > 0 && <Animated.View pointerEvents="none" style={[st.pill, { width:pillWidth,transform: [{ translateX: x }] }]} />}
       {TABS.map((t) => {
         const on = t.route === activeRoute;

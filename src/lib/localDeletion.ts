@@ -7,11 +7,15 @@ const PREFIX='ferv.localDeletion.confirmed.';
 const validUid=(uid:string)=>/^[A-Za-z0-9_-]{1,128}$/.test(uid);
 function marker(uid:string){if(!validUid(uid))throw Error('Conta inválida.');return PREFIX+uid;}
 const active=new Map<string,Promise<void>>();
+// A sessão de conversas compartilhada se registra aqui para ser fechada antes de apagar o banco (o SDK recusa apagar banco aberto).
+let closeSession:()=>Promise<void>=async()=>{};
+export function registerSessionCloser(fn:()=>Promise<void>){closeSession=fn;}
 export async function assertLocalDeletionNotPending(uid:string){
  if(active.has(uid)||await AsyncStorage.getItem(marker(uid))==='1')throw Error('A limpeza dos dados desta conta está pendente.');
 }
 async function erase(uid:string){
  // Account-specific keys only. Never clear AsyncStorage or other accounts' vaults.
+ await closeSession();
  await resetV3Store(uid);
  const encoded=Array.from(uid,x=>x.codePointAt(0)!.toString(16)).join('.');
  await vaultDelete('ferv.chat.identity.v2.'+encoded);

@@ -8,13 +8,14 @@ import { Avatar, useProfile } from '@/components/ContactRow';
 import { Icon } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { GhostButton, PressScale, PrimaryButton, Screen, Sheet } from '@/components/ui';
-import { TAB_BAR_SPACE } from '@/components/TabBar';
+import { TAB_BAR_SPACE, useTabBarSpace } from '@/components/TabBar';
 import { ALBUM_DAYS, archiveAlbum, createAlbum, grantAlbum, renameAlbum, revokeAlbum, watchAlbums, watchShares, watchSharedAlbum, type Album, type AlbumShare } from '@/lib/albums';
 import { friendlyError } from '@/lib/errors';
 import { C, F, T } from '@/theme';
 
 // Álbuns igual ao protótipo: "Novo" no topo, abas Meus / Comigo, grade de capas com cadeado e cartão "Novo álbum".
 export default function Albuns() {
+  const tabSpace = useTabBarSpace();
   const uid = useAuth().user?.uid ?? '', router = useRouter();
   const [albums, setAlbums] = useState<Album[]>([]), [outgoing, setOutgoing] = useState<AlbumShare[]>([]), [incoming, setIncoming] = useState<AlbumShare[]>([]);
   const [tab, setTab] = useState<'mine' | 'shared'>('mine'), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true);
@@ -47,7 +48,7 @@ export default function Albuns() {
         {(['mine', 'shared'] as const).map((t) => <PressScale key={t} onPress={() => setTab(t)} role="tab" label={t === 'mine' ? 'Meus' : 'Comigo'} style={[st.segBtn, tab === t ? st.segOn : null]}><Text style={[st.segText, tab === t ? { fontFamily: F.heavy } : null]}>{t === 'mine' ? 'Meus (' + albums.length + ')' : 'Comigo (' + live.length + ')'}</Text></PressScale>)}
       </View>
       {error || contacts.error ? <Text style={st.err}>{error || contacts.error}</Text> : null}
-      <ScrollView contentContainerStyle={st.body}>
+      <ScrollView contentContainerStyle={[st.body, { paddingBottom: tabSpace + 40 }]}>
         {loading ? <ActivityIndicator color={C.ink} /> : null}
         <View style={st.grid}>
           {tab === 'mine' ? <>

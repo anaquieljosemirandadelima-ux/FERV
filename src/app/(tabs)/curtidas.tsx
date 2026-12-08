@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useAuth } from '@/context/AuthProvider';
@@ -9,7 +9,7 @@ import { PhotoTile } from '@/components/PhotoTile';
 import { Icon } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { PressScale, Screen } from '@/components/ui';
-import { TAB_BAR_SPACE } from '@/components/TabBar';
+import { useTabBarSpace } from '@/components/TabBar';
 import { mutual, removeLike, sendLike, sendRequest, setPrivateItem } from '@/lib/social';
 import { latestFirst, otherParty, visibleRelations } from '@/lib/interactions';
 import { rememberPerson } from '@/lib/personCache';
@@ -20,8 +20,9 @@ type Tab = 'received' | 'sent' | 'mutual' | 'favorites';
 
 // Curtidas igual ao protótipo: abas "Quem curtiu você" (com contador) e "Suas curtidas", grade 2 colunas e "Deu match!".
 export default function Curtidas() {
+  const tabSpace = useTabBarSpace();
   const { user, profile: me } = useAuth(), uid = user?.uid ?? '', router = useRouter();
-  const [tab, setTab] = useState<Tab>('received'), [error, setError] = useState<string | null>(null), [match, setMatch] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('received'), [menu, setMenu] = useState(false), [error, setError] = useState<string | null>(null), [match, setMatch] = useState<string | null>(null);
   const rel = useRelations('likes', uid), requests = useRelations('requests', uid), favorites = usePrivateList('favorites', uid), blocks = usePrivateList('blocks', uid), lock = useRef(false);
   const { width } = useWindowDimensions(), tileW = Math.floor((Math.min(width, 600) - 40 - 12) / 2);
   const ids = blocks.loading || blocks.error ? [] : latestFirst(visibleRelations(uid, tab === 'received' ? rel.received : tab === 'sent' ? rel.sent : tab === 'mutual' ? mutual(rel.sent, rel.received) : favorites.ids.map((id) => ({ id, from: uid, to: id })), blocks.ids)).map((r) => otherParty(uid, r));
@@ -30,27 +31,34 @@ export default function Curtidas() {
     const liked = rel.sent.some((x) => x.to === other), likedMe = rel.received.some((x) => x.from === other);
     try { if (liked) await removeLike(uid, other); else { await sendLike(uid, other); if (likedMe) setMatch(other); } } catch (e) { setError(friendlyError(e)); } finally { lock.current = false; }
   }
-  const tabs: [Tab, string, number?][] = [['received', 'Quem curtiu você', rel.received.length], ['sent', 'Suas curtidas'], ['mutual', 'Mútuas'], ['favorites', 'Favoritos']];
+  const tabs: [Tab, string, number?][] = [['received', 'Quem curtiu você', rel.received.length], ['sent', 'Suas curtidas']];
+  const extra: [Tab, string, 'heart' | 'star'][] = [['mutual', 'Curtidas mútuas', 'heart'], ['favorites', 'Favoritos', 'star']];
   const loading = rel.loading || blocks.loading || favorites.loading;
   return (
     <Screen>
       <View style={st.header}>
         <Enter kind="drop"><Icon name="heart" size={28} stroke={2.2} /></Enter>
         <Enter kind="drop" delay={30} style={{ flex: 1 }}><Text style={st.title} accessibilityRole="header">Curtidas</Text></Enter>
+        <Enter kind="drop" delay={60}><PressScale onPress={() => setMenu((v) => !v)} label="Mais opções" style={st.moreBtn}><View style={{ gap: 3, alignItems: "center" }}>{[0, 1, 2].map((i) => <View key={i} style={{ width: 4.5, height: 4.5, borderRadius: 3, backgroundColor: C.ink }} />)}</View></PressScale></Enter>
       </View>
-      <View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.tabs}>
-          {tabs.map(([t, label, n], i) => <Enter key={t} kind="rise" delay={i * 30}>
-            <PressScale onPress={() => setTab(t)} role="tab" label={label} style={[st.tab, tab === t ? st.tabOn : null]}>
-              <Text style={st.tabText}>{label}</Text>
-              {n ? <View style={st.count}><Text style={st.countText}>{n > 99 ? '99+' : n}</Text></View> : null}
-            </PressScale>
-          </Enter>)}
-        </ScrollView>
+      {menu ? <><Pressable style={st.backdrop} onPress={() => setMenu(false)} accessibilityLabel="Fechar menu" />
+        <View style={st.menuAnchor}><Enter kind="drop" style={st.menu}>
+          {extra.map(([t, label, icon]) => <Pressable key={t} onPress={() => { setTab(t); setMenu(false); }} style={({ pressed }) => [st.menuItem, pressed || tab === t ? { backgroundColor: C.yellowSoft } : null]} accessibilityRole="menuitem">
+            <Icon name={icon} size={18} /><Text style={st.menuText}>{label}</Text></Pressable>)}
+        </Enter></View></> : null}
+      {/* Como no protótipo: duas abas que dividem a largura (nada cortado). Mútuas e Favoritos ficam no menu ⋮. */}
+      <View style={st.tabs}>
+        {tabs.map(([t, label, n], i) => <Enter key={t} kind="rise" delay={i * 30} style={{ flex: 1 }}>
+          <PressScale onPress={() => setTab(t)} role="tab" label={label} style={[st.tab, tab === t ? st.tabOn : null]}>
+            <Text style={st.tabText} numberOfLines={2}>{label}</Text>
+            {n ? <View style={st.count}><Text style={st.countText}>{n > 99 ? '99+' : n}</Text></View> : null}
+          </PressScale>
+        </Enter>)}
       </View>
+      {tab === 'mutual' || tab === 'favorites' ? <Text style={st.showing}>Mostrando: {tab === 'mutual' ? 'Curtidas mútuas' : 'Favoritos'}</Text> : null}
       {error || rel.error ? <Text style={st.err}>{error || rel.error}</Text> : null}
       <FlatList key={tab} data={ids} keyExtractor={(id) => id} numColumns={2} columnWrapperStyle={{ gap: 12, paddingHorizontal: 20 }}
-        contentContainerStyle={{ gap: 12, paddingTop: 14, paddingBottom: TAB_BAR_SPACE + 40 }}
+        contentContainerStyle={{ gap: 12, paddingTop: 14, paddingBottom: tabSpace + 40 }}
         renderItem={({ item, index }) => <Enter kind="up" delay={Math.min(index, 10) * 50}><LikeTile uid={item} width={tileW} liked={rel.sent.some((x) => x.to === item)} onLike={() => void toggle(item)}
           onRemove={tab === 'favorites' ? () => void setPrivateItem('favorites', uid, item, false).catch((e) => setError(friendlyError(e))) : rel.sent.some((x) => x.to === item) ? () => void removeLike(uid, item).catch((e) => setError(friendlyError(e))) : undefined}
           onOpen={(p) => { rememberPerson(item, { profile: p }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item } }); }} /></Enter>}
@@ -104,10 +112,17 @@ function MatchOverlay({ me, other, onClose, onMessage }: { me: string | null; ot
 const st = StyleSheet.create({
   header: { paddingTop: 14, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.7, color: C.ink },
-  tabs: { gap: 10, paddingHorizontal: 20, paddingTop: 12 },
-  tab: { height: 46, paddingHorizontal: 16, borderRadius: 23, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  tabs: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 12 },
+  tab: { minHeight: 46, paddingVertical: 4, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 23, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, flexDirection: 'row', alignItems: 'center', gap: 8 },
   tabOn: { backgroundColor: C.yellow, borderColor: C.yellow },
-  tabText: { fontFamily: F.bold, fontSize: 16, color: C.ink },
+  tabText: { flexShrink: 1, textAlign: 'center', fontFamily: F.bold, fontSize: 15, lineHeight: 19, color: C.ink },
+  moreBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
+  backdrop: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 5 },
+  menuAnchor: { height: 0, zIndex: 6 },
+  menu: { position: 'absolute', right: 16, top: 4, width: 220, padding: 6, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, shadowColor: C.ink, shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
+  menuItem: { height: 46, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10 },
+  menuText: { fontFamily: F.semibold, fontSize: 15, color: C.ink },
+  showing: { marginHorizontal: 20, marginTop: 8, fontFamily: F.semibold, fontSize: 13, color: C.text2 },
   count: { minWidth: 26, height: 26, borderRadius: 13, backgroundColor: C.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   countText: { fontFamily: F.heavy, fontSize: 13, color: '#FFFFFF' },
   err: { marginHorizontal: 20, marginTop: 8, fontFamily: F.regular, fontSize: 13, color: C.danger },
