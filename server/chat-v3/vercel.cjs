@@ -5,7 +5,8 @@
 //   and once a day from Vercel Cron (Hobby allows one run per day).
 const {loadConfig,createRuntime}=require('./config.cjs');
 const {timingSafeEqual}=require('node:crypto');
-const ROUTES={issue:'/issue',execute:'/execute','push-register':'/push/register','push-social':'/push/social','moderation-list':'/moderation/list','moderation-review':'/moderation/review','moderation-privacy':'/moderation/privacy','privacy-delete-request':'/privacy/delete-request','discovery-nearby':'/discovery/nearby'};
+const {later}=require('./http.cjs');
+const ROUTES={issue:'/issue',execute:'/execute',call:'/call','push-register':'/push/register','push-social':'/push/social','moderation-list':'/moderation/list','moderation-review':'/moderation/review','moderation-privacy':'/moderation/privacy','privacy-delete-request':'/privacy/delete-request','discovery-nearby':'/discovery/nearby'};
 const SLICE_EVERY=60000,CRON_BUDGET=45000;
 function createVercelAdapter({env=process.env,runtime=createRuntime,now=Date.now}={}){
  let handle=null,failed=false,lastSlice=-Infinity;
@@ -31,7 +32,8 @@ function createVercelAdapter({env=process.env,runtime=createRuntime,now=Date.now
   const h=get();
   if(!h)return json(res,503,{error:'Chat V3 not enabled'});
   // Work before responding: Vercel may freeze the instance after the response ends.
-  if(req.method==='POST')await slice(h).catch(()=>{});
+  // Limpezas periódicas depois da resposta (waitUntil); sem isso, esperam antes, como antes.
+  if(req.method==='POST'){const job=slice(h).catch(()=>{});if(!later(job))await job;}
   req.url=route??'/not-found';
   return h(req,res);
  }

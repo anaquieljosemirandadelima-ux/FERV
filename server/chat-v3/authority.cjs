@@ -83,18 +83,40 @@ function authority({auth,store,now=Date.now}){
    const live=(old?.challenges??[]).filter(c=>c.expiresAt>=time);
    const windowStart=Math.floor(time/60000)*60000,count=old?.windowStart===windowStart?(old.count??0):0;
    check(count<120&&live.length<32,'Too many outstanding challenges');
-   tx.set(path,{challenges:[...live,challenge],windowStart,count:count+1});
+   tx.set(path,{...(old??{}),challenges:[...live,challenge],windowStart,count:count+1});
   });
   return challenge;
  }
  async function execute(token,challengeId,payload,signature,newSignature){
-  const claims=await user(token),uid=claims.uid;
   check(typeof challengeId==='string'&&/^[0-9a-f]{64}$/.test(challengeId),'Invalid challenge');
+  return run(token,payload,signature,newSignature,(bucket,uid,time)=>{
+   const ch=bucket?.challenges?.find(c=>c.id===challengeId);
+   check(ch&&ch.uid===uid&&ch.expiresAt>=time,'Expired, unknown or consumed challenge');
+   return {ch,next:{...bucket,challenges:bucket.challenges.filter(c=>c.id!==challengeId&&c.expiresAt>=time)}};
+  });
+ }
+ // Uma ida só: o aparelho monta e assina o desafio (id aleatório, validade curta). O servidor confere a
+ // assinatura igual ao fluxo de duas etapas e guarda o id usado até expirar, então não dá para repetir.
+ async function direct(token,challenge,payload,signature,newSignature){
+  const c=challenge??{};
+  check(typeof c.id==='string'&&/^[0-9a-f]{64}$/.test(c.id)&&typeof c.operation==='string'&&Number.isSafeInteger(c.expiresAt)&&typeof c.payloadHash==='string','Invalid challenge');
+  return run(token,payload,signature,newSignature,(bucket,uid,time)=>{
+   check(c.uid===uid&&c.expiresAt>=time&&c.expiresAt<=time+CHALLENGE_MS,'Challenge time out of range');
+   if(['first','resolveDevice','requestLink','replace'].includes(c.operation))check(c.actor===null,'Device bootstrap must not have an actor');else validDevice(c.actor);
+   const used=(bucket?.used??[]).filter(u=>u.expiresAt>=time);
+   check(!used.some(u=>u.id===c.id),'Challenge already used');
+   const windowStart=Math.floor(time/60000)*60000,count=bucket?.windowStart===windowStart?(bucket.count??0):0;
+   check(count<240&&used.length<480,'Too many requests');
+   const ch={id:c.id,uid,actor:c.actor,operation:c.operation,payloadHash:c.payloadHash,expiresAt:c.expiresAt};
+   return {ch,next:{...(bucket??{}),challenges:(bucket?.challenges??[]).filter(x=>x.expiresAt>=time),used:[...used,{id:c.id,expiresAt:c.expiresAt}],windowStart,count:count+1}};
+  });
+ }
+ async function run(token,payload,signature,newSignature,take){
+  const claims=await user(token),uid=claims.uid;
   // IDs são gerados exclusivamente no servidor. Valor estável durante retries da transação.
   const allocated=randomBytes(16).toString('hex');
   return store.atomic(async tx=>{
-   const time=now(),bucket=await tx.get(challengePath(uid)),ch=bucket?.challenges?.find(c=>c.id===challengeId);
-   check(ch&&ch.uid===uid&&ch.expiresAt>=time,'Expired, unknown or consumed challenge');
+   const time=now(),bucket=await tx.get(challengePath(uid)),{ch,next}=take(bucket,uid,time);
    validate(ch.operation,payload);check(ch.payloadHash===digest(payload),'Challenge payload changed');
    const accountState=await tx.get(account(uid));
    const registered=await tx.get('users/'+uid);check(registered,'Account not registered');check(!await tx.get('accountRestrictions/'+uid),'Account restricted');
@@ -183,11 +205,11 @@ function authority({auth,store,now=Date.now}){
    else if(ch.operation.startsWith('p2p'))result=await p2p.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
    else if(ch.operation.startsWith('media'))result=await media.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
    else result=await relay.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
-   tx.set(challengePath(uid),{...bucket,challenges:bucket.challenges.filter(c=>c.id!==challengeId&&c.expiresAt>=time)});
+   tx.set(challengePath(uid),next);
    return result;
   });
  }
- return {issue,execute};
+ return {issue,execute,direct};
 }
 // Produção: passar instância de Firestore Admin; não disponibilizar esse adaptador ao cliente.
 function adminStore(db){
@@ -198,4 +220,4 @@ function adminStore(db){
   delete:path=>tx.delete(db.doc(path)),
  }))};
 }
-module.exports={authority,adminStore,proofText};
+module.exports={authority,adminStore,proofText,digest};

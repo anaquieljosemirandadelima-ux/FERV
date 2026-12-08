@@ -30,6 +30,8 @@ async function party(uid:string,label:string){
     if(failSend&&body.operation==='sendEnvelope')return new Response('{}',{status:503});
     return Response.json(await service.issue(uid,body.operation,body.actor,body.payload));
    }
+   if(String(url).endsWith('/call')&&failSend&&body.challenge?.operation==='sendEnvelope')return new Response('{}',{status:503});
+   if(String(url).endsWith('/call'))return Response.json(await service.direct(uid,body.challenge,body.payload,body.signature,body.newSignature));
    return Response.json(await service.execute(uid,body.challengeId,body.payload,body.signature,body.newSignature));
   }catch(e){return new Response(JSON.stringify({error:String(e)}),{status:400});}
  };

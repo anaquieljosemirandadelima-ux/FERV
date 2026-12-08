@@ -46,8 +46,13 @@ function validate(operation,p){
   exact(p,['requestId']);assert(typeof p.requestId==='string'&&/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(p.requestId),'Invalid contact');
  }else if(operation==='claimBundle'){
   exact(p,['targetUid','targetDevice','requestId']);peer(p);
+ }else if(operation==='readInbox'){
+  exact(p,['requestId']);assert(typeof p.requestId==='string'&&/^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(p.requestId),'Invalid contact');
+ }else if(operation==='ackEnvelopes'){
+  exact(p,['messageIds']);assert(Array.isArray(p.messageIds)&&p.messageIds.length>=1&&p.messageIds.length<=50&&p.messageIds.every(message)&&new Set(p.messageIds).size===p.messageIds.length,'Invalid message IDs');
  }else if(operation==='sendEnvelope'){
-  exact(p,['targetUid','targetDevice','requestId','messageId','ciphertext']);peer(p);assert(message(p.messageId),'Invalid message ID');b64(p.ciphertext);
+  // silent: confirmação de entrega (dois tiques), sem notificação nem atividade.
+  exact(p,p.silent===undefined?['targetUid','targetDevice','requestId','messageId','ciphertext']:['targetUid','targetDevice','requestId','messageId','ciphertext','silent']);peer(p);assert(p.silent===undefined||p.silent===true,'Invalid flag');assert(message(p.messageId),'Invalid message ID');b64(p.ciphertext);
  }else if(operation==='readEnvelope'||operation==='ackEnvelope'){
   exact(p,['messageId']);assert(message(p.messageId),'Invalid message ID');
  }else return false;
@@ -84,6 +89,29 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
   const items=(actor.pendingInbox??[]).filter(e=>e.requestId===p.requestId).slice(0,100);
   return {items};
  }
+ // Caixa de entrada com os envelopes inteiros numa ida só (antes: listar e depois ler um por um).
+ if(operation==='readInbox'){
+  const r=await tx.get('requests/'+p.requestId);
+  assert(r&&r.status==='accepted'&&(r.from===uid||r.to===uid),'Contact not accepted');
+  const other=r.from===uid?r.to:r.from;await contact(tx,uid,other,p.requestId);
+  const pending=(actor.pendingInbox??[]).filter(e=>e.requestId===p.requestId).slice(0,50),items=[];
+  for(const e of pending){const m=await tx.get(messagePath(uid,actorId,e.messageId));if(m&&!m.acknowledged&&m.requestId===p.requestId)items.push({senderUid:m.senderUid,senderDevice:m.senderDevice,senderProtocolDevice:m.senderProtocolDevice,requestId:m.requestId,messageId:m.messageId,ciphertext:m.ciphertext,createdAt:m.createdAt});}
+  return {items};
+ }
+ if(operation==='ackEnvelopes'){
+  // Firestore: todas as leituras antes das escritas.
+  const found=[],checked=new Set();
+  for(const id of p.messageIds){
+   const destination=messagePath(uid,actorId,id),old=await tx.get(destination);
+   if(!old)continue;const k=old.senderUid+'|'+old.requestId;
+   if(!checked.has(k)){await contact(tx,uid,old.senderUid,old.requestId);checked.add(k);}
+   found.push([destination,old]);
+  }
+  for(const [destination,old] of found)if(!old.acknowledged){const {ciphertext,...rest}=old;tx.set(destination,{...rest,acknowledged:true,acknowledgedAt:time});}
+  const done=new Set(found.map(([,old])=>old.messageId));
+  if(done.size)tx.set(path,{...actor,pendingInbox:(actor.pendingInbox??[]).filter(e=>!done.has(e.messageId))});
+  return {acknowledged:[...done]};
+ }
  if(operation==='publishBundle'){
   assert(p.version===(actor.bundleVersion??0)+1,'Stale bundle version');
   // A signed challenge binds the entire public bundle to this exact registered device.
@@ -111,14 +139,14 @@ async function execute({tx,uid,actorId,actor,operation,payload:p,time}){
   }
   const destination=messagePath(p.targetUid,p.targetDevice,p.messageId),old=await tx.get(destination);
   const envelope={senderUid:uid,senderDevice:actorId,senderProtocolDevice:actor.protocolDeviceId,requestId:p.requestId,messageId:p.messageId,ciphertext:p.ciphertext,createdAt:time,acknowledged:false};
-  if(old){assert(old.senderUid===uid&&old.senderDevice===actorId&&old.requestId===p.requestId&&old.ciphertextHash===hash(p.ciphertext),'Message ID collision');return {messageId:p.messageId,duplicate:true,createdAt:old.createdAt,pushJob:sha(uid+':'+p.targetUid+':'+p.messageId)};}
-  const job=sha(uid+':'+p.targetUid+':'+p.messageId),jobPath='chatV3PushJobs/'+job,existingJob=await tx.get(jobPath);
+  if(old){assert(old.senderUid===uid&&old.senderDevice===actorId&&old.requestId===p.requestId&&old.ciphertextHash===hash(p.ciphertext),'Message ID collision');return {messageId:p.messageId,duplicate:true,createdAt:old.createdAt,...(p.silent?{}:{pushJob:sha(uid+':'+p.targetUid+':'+p.messageId)})};}
+  const job=sha(uid+':'+p.targetUid+':'+p.messageId),jobPath='chatV3PushJobs/'+job,existingJob=p.silent?true:await tx.get(jobPath);
   const pending=target.pendingInbox??[];assert(pending.length<200,'Recipient inbox full');
   tx.create(destination,{...envelope,ciphertextHash:hash(p.ciphertext)});
   tx.set(targetPath,{...target,pendingInbox:[...pending,{messageId:p.messageId,requestId:p.requestId,createdAt:time}]});
   tx.set('chatV3Wake/'+p.targetUid,{updatedAt:time,revision:randomBytes(16).toString('hex')});
   if(!existingJob){tx.create(jobPath,{target:p.targetUid,actor:uid,requestId:p.requestId,kind:'message',status:'pending',createdAt:time,attempts:0});tx.create('users/'+p.targetUid+'/activity/message:'+job,{actor:uid,kind:'message',requestId:p.requestId,createdAt:time});}
-  return {messageId:p.messageId,duplicate:false,createdAt:time,pushJob:job};
+  return {messageId:p.messageId,duplicate:false,createdAt:time,...(p.silent?{}:{pushJob:job})};
  }
  if(operation==='readEnvelope'||operation==='ackEnvelope'){
   const destination=messagePath(uid,actorId,p.messageId),old=await tx.get(destination);

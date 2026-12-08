@@ -33,6 +33,7 @@ export class ChatV3Runtime{
  private devCache=new Map<string,{at:number;devices:RemoteDevice[]}>();
  // Mensagens que acabaram de ser escritas e ainda estão na fila de gravação: aparecem no histórico na hora.
  private fresh=new Map<string,LocalChatMessage>();
+ private inboxV2:boolean|undefined;
  constructor(private readonly uid:string,private readonly storage:Store,private readonly transport:Transport,private readonly env:RuntimeEnvironment){}
  get publicKey(){return this.transport.publicKey;}
  get deviceId(){return this.actor;}
@@ -325,15 +326,21 @@ export class ChatV3Runtime{
  }
  receive(requestId:string,peer:string){return this.exclusive(async()=>{
   const client=this.requireClient();
-  const {items}=await this.call<{items:{messageId:string}[]}>('listInbox',{requestId});
+  // Servidor novo: envelopes inteiros numa ida (readInbox) e confirmação em lote (ackEnvelopes). Servidor antigo: fluxo antigo.
+  let items:{messageId:string}[]=[];const inline=new Map<string,Incoming>();
+  if(this.inboxV2!==false){
+   try{const r=await this.call<{items:Incoming[]}>('readInbox',{requestId});for(const e of r.items)inline.set(e.messageId,e);items=r.items.map(e=>({messageId:e.messageId}));this.inboxV2=true;}
+   catch(e){if(this.inboxV2===true||(e as {status?:number}).status!==400)throw e;this.inboxV2=false;}
+  }
+  if(this.inboxV2===false)items=(await this.call<{items:{messageId:string}[]}>('listInbox',{requestId})).items;
   // Device list is read after the inbox: every listed envelope came from a device registered before it was sent.
   let devices=await this.peerDevicesInternal(peer,requestId);const got:string[]=[];
   // Rede em paralelo: busca todos os envelopes de uma vez; a decifragem continua em ordem; confirmações saem juntas no fim.
-  const acks:Promise<unknown>[]=[],ack=(messageId:string)=>{acks.push(this.call('ackEnvelope',{messageId}).catch(()=>{}));};
+  const ackIds:string[]=[],ack=(messageId:string)=>{ackIds.push(messageId);};
   const fetched=await Promise.all(items.map(async item=>{
    const prior=await this.get(requestId,peer,item.messageId);
    if(prior?.from===peer&&prior.requestId===requestId)return {item,e:null as Incoming|null};
-   return {item,e:await this.call<Incoming>('readEnvelope',{messageId:item.messageId})};
+   return {item,e:inline.get(item.messageId)??await this.call<Incoming>('readEnvelope',{messageId:item.messageId})};
   }));
   for(const {item,e:read} of fetched){
 
@@ -364,6 +371,9 @@ export class ChatV3Runtime{
    got.push(e.messageId);
   }
   // Avisa o contato que as mensagens chegaram. Falha aqui nunca derruba o recebimento.
+  const acks:Promise<unknown>[]=[];
+  if(this.inboxV2)for(let x=0;x<ackIds.length;x+=50)acks.push(this.call('ackEnvelopes',{messageIds:ackIds.slice(x,x+50)}).catch(()=>{}));
+  else for(const messageId of ackIds)acks.push(this.call('ackEnvelope',{messageId}).catch(()=>{}));
   await Promise.all([...acks,got.length?this.sendReceipt(requestId,peer,got).catch(()=>{}):null]);
  });}
  private async sendReceipt(requestId:string,peer:string,ids:string[]){
@@ -378,7 +388,8 @@ export class ChatV3Runtime{
    }
    const id=hex(await this.env.random(16));
    const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id,requestId,from:this.uid,to:peer,fromDevice:this.actor,toDevice:remote.deviceId,text:'',receipt:ids}));
-   await this.call('sendEnvelope',{targetUid:peer,targetDevice:remote.deviceId,requestId,messageId:id,ciphertext});
+   // silent: sem notificação para o contato. Só com servidor novo (o antigo recusaria o campo).
+   await this.call('sendEnvelope',{targetUid:peer,targetDevice:remote.deviceId,requestId,messageId:id,ciphertext,...(this.inboxV2?{silent:true}:{})});
   }
  }
  async close(){if(this.closed)return;this.closed=true;await this.queue.catch(()=>{});try{await this.client?.stop();}finally{await this.storage.close();}}

@@ -40,7 +40,8 @@ async function expirePushJob(db,ref,time){
  });
 }
 // Existing visibility/presence windows also bound persisted location metadata.
-const transientWindows={discoveries:{field:'updatedAt',age:86400000},presence:{field:'activeAt',age:300000}};
+// Presença guarda só o horário (sem local): fica 30 dias para o "visto por último" não sumir depois de 5 minutos.
+const transientWindows={discoveries:{field:'updatedAt',age:86400000},presence:{field:'activeAt',age:30*86400000}};
 async function expireTransient(db,ref,time){
  const [name,uid,...rest]=ref.path.split('/'),rule=transientWindows[name];
  if(!rule||!uid||rest.length)return false;

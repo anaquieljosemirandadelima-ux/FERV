@@ -24,6 +24,8 @@ async function erase(uid:string){
   'ferv.presence.'+uid,'ferv.push.enabled.'+uid,'ferv.push.token.'+uid,
   'ferv.push.synced.'+uid,'ferv:discovery-off:'+uid
  ]);
+ // Horários de "visto por último" de contatos guardados neste aparelho.
+ const seen=(await AsyncStorage.getAllKeys()).filter(k=>k.startsWith('ferv.seen.'));if(seen.length)await AsyncStorage.multiRemove(seen);
  // Retain the durable marker if any operation fails; retry is idempotent.
  await AsyncStorage.removeItem(marker(uid));
 }

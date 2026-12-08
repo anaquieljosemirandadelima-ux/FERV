@@ -13,6 +13,10 @@
       "destination": "/api/chat-v3?route=execute"
     },
     {
+      "source": "/call",
+      "destination": "/api/chat-v3?route=call"
+    },
+    {
       "source": "/push/register",
       "destination": "/api/chat-v3?route=push-register"
     },

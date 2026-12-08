@@ -10,10 +10,20 @@ import {friendlyError} from '@/lib/errors';
 type Context={place:string|null;autoStart:()=>void;hash:string|null;loading:boolean;busy:boolean;error:string|null;revision:number;pendingHide:boolean;locate:()=>Promise<void>;hide:()=>Promise<void>;retry:()=>void;settings:()=>void};
 const DiscoveryCtx=createContext<Context|null>(null);
 async function position(){
- // A localização pode demorar indefinidamente com GPS desligado; dar saída recuperável.
- let timer:ReturnType<typeof setTimeout>|undefined;
- try{return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Highest}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('Não foi possível obter a localização. Ative o GPS e tente novamente.')),20000);})]);}
- finally{if(timer)clearTimeout(timer);}
+ // Precisão: escuta o GPS por até 10 s e fica com a leitura mais precisa; para antes se chegar a 15 m.
+ // (Uma leitura única costuma vir da rede de celular, com erro de centenas de metros.)
+ if(Platform.OS==='web')return Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Highest});
+ return new Promise<Location.LocationObject>((resolve,reject)=>{
+  let best:Location.LocationObject|null=null,done=false,sub:Location.LocationSubscription|null=null;
+  const fail=()=>new Error('Não foi possível obter a localização. Ative o GPS e tente novamente.');
+  const finish=()=>{if(done)return;done=true;clearTimeout(soft);clearTimeout(hard);sub?.remove();if(best)resolve(best);else reject(fail());};
+  const soft=setTimeout(()=>{if(best)finish();},10000),hard=setTimeout(finish,20000);
+  void Location.watchPositionAsync({accuracy:Location.Accuracy.BestForNavigation,timeInterval:1000,distanceInterval:0},loc=>{
+   if(done)return;const acc=loc.coords.accuracy??9999;
+   if(!best||acc<(best.coords.accuracy??9999))best=loc;
+   if(acc<=15)finish();
+  }).then(s=>{if(done)s.remove();else sub=s;},e=>{if(done)return;done=true;clearTimeout(soft);clearTimeout(hard);reject(e);});
+ });
 }
 async function describePlace(latitude:number,longitude:number){
  // Nome da cidade só para exibir no aparelho; nunca é enviado ao servidor.

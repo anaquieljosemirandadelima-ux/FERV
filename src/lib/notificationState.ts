@@ -9,7 +9,29 @@ export async function updatePresence(uid:string,on:boolean){if(on)await setDoc(d
 /** App foi para segundo plano: guarda a hora como "visto por último". */
 export async function leavePresence(uid:string){await setDoc(doc(db(),'presence',uid),{visible:true,online:false,activeAt:serverTimestamp()});}
 export type Seen={online:boolean;lastSeen:number|null};
-export function watchSeen(uid:string,data:(s:Seen)=>void){let timer:ReturnType<typeof setTimeout>|undefined;const stop=onSnapshot(doc(db(),'presence',uid),{includeMetadataChanges:true},s=>{if(s.metadata.fromCache)return;clearTimeout(timer);const d=s.data(),t=d?.activeAt?.toMillis?.();if(d?.visible!==true||typeof t!=='number'){data({online:false,lastSeen:null});return;}const left=d.online===false?0:90000-(Date.now()-t);data({online:left>0,lastSeen:t});if(left>0)timer=setTimeout(()=>data({online:false,lastSeen:t}),left);},()=>{clearTimeout(timer);data({online:false,lastSeen:null});});return()=>{clearTimeout(timer);stop();};}
+// "Visto por último" nunca some: guarda o último horário conhecido de cada contato (memória + aparelho)
+// e, se a leitura cair (rede, token renovado), volta a ouvir sozinho em alguns segundos.
+const lastSeenCache=new Map<string,number>();
+const seenKey=(uid:string)=>'ferv.seen.'+uid;
+export function watchSeen(uid:string,data:(s:Seen)=>void){
+ let timer:ReturnType<typeof setTimeout>|undefined,retry:ReturnType<typeof setTimeout>|undefined,stop=()=>{},live=true,delay=2000;
+ const known=()=>lastSeenCache.get(uid)??null;
+ const remember=(t:number)=>{if(t>(lastSeenCache.get(uid)??0)){lastSeenCache.set(uid,t);void AsyncStorage.setItem(seenKey(uid),String(t)).catch(()=>{});}};
+ if(known())data({online:false,lastSeen:known()});
+ else void AsyncStorage.getItem(seenKey(uid)).then(v=>{const t=Number(v);if(live&&t>0&&!known()){lastSeenCache.set(uid,t);data({online:false,lastSeen:t});}}).catch(()=>{});
+ const listen=()=>{stop=onSnapshot(doc(db(),'presence',uid),{includeMetadataChanges:true},s=>{
+  delay=2000;if(s.metadata.fromCache&&!s.exists())return;clearTimeout(timer);
+  const d=s.data(),t=d?.activeAt?.toMillis?.();
+  // A pessoa desligou o visto por último (documento apagado ou oculto): respeita e esquece o horário guardado.
+  if(!s.metadata.fromCache&&(!s.exists()||d?.visible!==true)){lastSeenCache.delete(uid);void AsyncStorage.removeItem(seenKey(uid)).catch(()=>{});data({online:false,lastSeen:null});return;}
+  if(d?.visible!==true||typeof t!=='number'){data({online:false,lastSeen:known()});return;}
+  remember(t);
+  const left=d.online===false?0:90000-(Date.now()-t);data({online:left>0,lastSeen:t});
+  if(left>0)timer=setTimeout(()=>data({online:false,lastSeen:t}),left);
+ },()=>{clearTimeout(timer);data({online:false,lastSeen:known()});if(live){retry=setTimeout(listen,delay);delay=Math.min(delay*2,60000);}});};
+ listen();
+ return()=>{live=false;clearTimeout(timer);clearTimeout(retry);stop();};
+}
 export function seenText(s:Seen){if(s.online)return 'Online';if(!s.lastSeen)return '';const d=new Date(s.lastSeen),now=new Date(),hm=d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});const days=Math.floor((new Date(now.toDateString()).getTime()-new Date(d.toDateString()).getTime())/86400000);return 'Visto por último '+(days<=0?'hoje às '+hm:days===1?'ontem às '+hm:'em '+d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+' às '+hm);}
 export function watchPresence(uid:string,data:(active:boolean)=>void){let timer:ReturnType<typeof setTimeout>|undefined;const stop=onSnapshot(doc(db(),'presence',uid),{includeMetadataChanges:true},s=>{clearTimeout(timer);const t=s.data()?.activeAt?.toMillis?.(),left=typeof t==='number'?300000-(Date.now()-t):0;const online=!s.metadata.fromCache&&s.data()?.visible===true&&s.data()?.online!==false&&left>0;data(online);if(online)timer=setTimeout(()=>data(false),left);},()=>{clearTimeout(timer);data(false);});return()=>{clearTimeout(timer);stop();};}
 export function watchReadEvents(uid:string,onData:(ids:string[])=>void,onError:(e:Error)=>void){return onSnapshot(query(collection(db(),'users',uid,'notificationReads'),orderBy('readAt','desc'),limit(100)),{includeMetadataChanges:true},s=>{if(!s.metadata.fromCache)onData(s.docs.map(d=>d.id));},onError);}

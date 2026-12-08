@@ -8,7 +8,23 @@ const {deletionWorker}=require('./deletion.cjs');
 const {drainRetention}=require('./retention.cjs');
 const {discoveryService}=require('./discovery.cjs');
 // Explicit deploy-time Firebase Admin instances. No browser credentials.
-function createAdminHandler({auth,db,messaging,enabled=false,allowedOrigins=[],deletionEnabled=false}){
+// Cada pedido conferia o token do Firebase duas vezes, com consulta de revogação na rede.
+// Guarda o resultado por 60 s nesta instância (só sucessos): login revogado deixa de valer em até 1 minuto.
+function cachedAuth(auth,ttl=60000,max=1000){
+ const memo=new Map();
+ return new Proxy(auth,{get(target,prop){
+  if(prop!=='verifyIdToken')return typeof target[prop]==='function'?target[prop].bind(target):target[prop];
+  return (token,checkRevoked)=>{
+   const key=(checkRevoked?'r:':'n:')+token,hit=memo.get(key),time=Date.now();
+   if(hit&&hit.until>time)return hit.claims;
+   const claims=target.verifyIdToken(token,checkRevoked);
+   memo.set(key,{until:time+ttl,claims});if(memo.size>max)memo.delete(memo.keys().next().value);
+   claims.catch(()=>memo.delete(key));return claims;
+  };
+ }});
+}
+function createAdminHandler({auth:rawAuth,db,messaging,enabled=false,allowedOrigins=[],deletionEnabled=false}){
+ const auth=cachedAuth(rawAuth);
  const service=authority({auth,store:adminStore(db)});
  async function rateLimit(_req,token){
   const claims=await auth.verifyIdToken(token,true);
