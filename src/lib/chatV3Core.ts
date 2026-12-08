@@ -78,16 +78,19 @@ export class ChatV3Runtime{
   const sdk=await this.storage.getContactIdentity(address(remote.deviceId));
   return sdk?.trustState==='VERIFIED'&&sameIdentity(sdk.identity,remote.identity);
  }
- verify(peer:string,remote:RemoteDevice){return this.exclusive(async()=>{
+ verify(peer:string,remote:RemoteDevice){return this.exclusive(()=>this.trust(peer,remote));}
+ // Confiança no primeiro uso (como no WhatsApp): o aparelho do contato é aceito sozinho na primeira vez.
+ // Se a chave de um aparelho já aceito mudar, verified() lança erro e nada é enviado para ele.
+ private async trust(peer:string,remote:RemoteDevice){
   if(!remote.identity)throw new Error('Contato sem identidade.');
-  await this.verified(peer,remote);
+  if(await this.verified(peer,remote))return;
   const addr=address(remote.deviceId),identity=remote.identity as PreKeyBundle['identity'];
   const prior=await this.storage.getContactIdentity(addr);
   if(prior&&!sameIdentity(prior.identity,identity))throw new Error('Identidade criptográfica do contato mudou.');
   await this.storage.saveContactIdentity(addr,identity);
   await this.storage.verifyContactIdentity(addr,identity);
   await this.storage.setMetadata(pinKey(peer,remote.deviceId),JSON.stringify(remote.identity));
- });}
+ }
  async checkCallPeer(c:CallState,peer:string,requestId:string,remote:RemoteDevice){
   if(c.requestId!==requestId||!remote.identity||!await this.verified(peer,remote))throw Error('Contato não verificado.');
   const caller=c.caller===this.uid&&c.callerDevice===this.actor&&c.callee===peer&&c.calleeDevice===remote.deviceId;
@@ -97,7 +100,8 @@ export class ChatV3Runtime{
   if(caller&&c.answer)verifyCallProof(c,'answer',c.answer,c.answerProof!,remote.identity.ed25519PublicKey);
  }
  startCall(requestId:string,peer:string,remote:RemoteDevice,mode:CallMode,offer:string){return this.exclusive(async()=>{
-  if(!this.actor||!await this.verified(peer,remote))throw Error('Verifique o aparelho do contato.');
+  if(this.actor&&remote.identity)await this.trust(peer,remote);
+  if(!this.actor||!await this.verified(peer,remote))throw Error('Aparelho do contato indisponível.');
   const c:CallContext={callId:hex(await this.env.random(16)),requestId,caller:this.uid,callerDevice:this.actor,callee:peer,calleeDevice:remote.deviceId,mode};
   const proof=this.transport.signDevice(callProofText(c,'offer',offer));
   return this.call<CallState>('callStart',{callId:c.callId,requestId,targetUid:peer,targetDevice:remote.deviceId,mode,offer,proof});
@@ -142,7 +146,7 @@ export class ChatV3Runtime{
   const devices=await this.peerDevicesInternal(peer,requestId);
   if(!devices.length||devices.some(d=>!d.identity))throw new Error('O contato ainda não ativou todos os aparelhos.');
   if(expectedDevice&&(devices.length!==1||devices[0].deviceId!==expectedDevice))throw new Error('Aparelhos mudaram; transferência direta cancelada.');
-  for(const d of devices)if(!await this.verified(peer,d))throw new Error('Verifique todos os aparelhos do contato.');
+  for(const d of devices)await this.trust(peer,d);
   const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:devices.map(d=>d.deviceId),...(media?{media}:{})};
   // Persist the draft before advancing any ratchet. Ciphertext is persisted
   // before network send; retry uses exactly the same ciphertext and ID.
@@ -164,7 +168,7 @@ export class ChatV3Runtime{
  sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){return this.exclusive(async()=>{
   const devices=await this.peerDevicesInternal(peer,requestId);
   if(!devices.length||devices.some(d=>!d.identity))throw new Error('Contato indisponível.');
-  for(const d of devices)if(!await this.verified(peer,d))throw new Error('Verifique os aparelhos do contato.');
+  for(const d of devices)await this.trust(peer,d);
   const media=await this.uploadMedia(requestId,peer,devices,file,albumId);
   return this.sendInternal(requestId,peer,media.name,media);
  });}
@@ -181,7 +185,8 @@ export class ChatV3Runtime{
  });}
  directMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string}){return this.exclusive(async()=>{
   const devices=await this.peerDevicesInternal(peer,requestId);
-  if(devices.length!==1||!await this.verified(peer,devices[0]))throw new Error('P2P exige exatamente um aparelho ativo e verificado do contato.');
+  if(devices.length===1&&devices[0].identity)await this.trust(peer,devices[0]);
+  if(devices.length!==1||!await this.verified(peer,devices[0]))throw new Error('P2P exige exatamente um aparelho ativo do contato.');
   const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
   const data=sealMedia(file.data,secret,nonce,true);
   const media:MediaPointer={v:1,owner:this.uid,mediaId,name:cleanName(file.name),mime:mediaMime(file.mime),bytes:file.data.length,key:hex(secret),digest:mediaDigest(data),albumId:null,transport:'p2p'};
@@ -208,7 +213,7 @@ export class ChatV3Runtime{
  removeDirectLocal(media:MediaPointer){return this.exclusive(async()=>{if(!validPointer(media)||media.transport!=='p2p')throw Error('Arquivo inválido.');const root='ferv.v3.direct.'+media.owner+'.'+media.mediaId+'.';await this.storage.deleteMetadata(root+'ready');for(let i=0;i<Math.ceil((media.bytes+40)/MEDIA_CHUNK);i++)await this.storage.deleteMetadata(root+i);});}
  p2pOffer(requestId:string,peer:string,media:MediaPointer,offer:string){return this.exclusive(async()=>{
   if(media.owner!==this.uid||media.transport!=='p2p')throw Error('Transferência inválida.');
-  const ds=await this.peerDevicesInternal(peer,requestId);if(ds.length!==1||!await this.verified(peer,ds[0]))throw Error('Contato indisponível para P2P.');
+  const ds=await this.peerDevicesInternal(peer,requestId);if(ds.length===1&&ds[0].identity)await this.trust(peer,ds[0]);if(ds.length!==1||!await this.verified(peer,ds[0]))throw Error('Contato indisponível para P2P.');
   await this.call('p2pOffer',{mediaId:media.mediaId,requestId,targetUid:peer,targetDevice:ds[0].deviceId,offer});return ds[0].deviceId;
  });}
  p2pRead(media:MediaPointer){return this.exclusive(()=>this.call<{offer:string;answer:string|null;expiresAt:number;requestId:string;sourceDevice:string;targetDevice:string}>('p2pRead',{owner:media.owner,mediaId:media.mediaId}));}
@@ -240,7 +245,7 @@ export class ChatV3Runtime{
  }
  retry(requestId:string,id:string){return this.exclusive(async()=>{
   const row=await this.get(requestId,this.uid,id);if(!row||row.from!==this.uid||row.status!=='pending')throw new Error('Mensagem não está pendente.');
-  try{await this.prepareCopies(row,await this.peerDevicesInternal(row.to,requestId),this.requireClient());await this.deliver(row);}
+  try{const devices=await this.peerDevicesInternal(row.to,requestId);for(const d of devices)if(d.identity)await this.trust(row.to,d);await this.prepareCopies(row,devices,this.requireClient());await this.deliver(row);}
   catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
   return row;
  });}
@@ -269,6 +274,7 @@ export class ChatV3Runtime{
    const remote=devices.find(d=>d.deviceId===e.senderDevice);
    // Revoked device: the envelope can never be processed. Drop it so it does not block the 100-item window or the inbox quota.
    if(!remote){await this.call('ackEnvelope',{messageId:e.messageId});continue;}
+   if(remote.identity)await this.trust(peer,remote);
    if(!await this.verified(peer,remote))continue;
    const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:bytesToBase64(Uint8Array.from(e.ciphertext,c=>c.charCodeAt(0))),timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
    if(outcome.kind!=='processed')throw new Error('Mensagem não processada: '+outcome.kind+('reason' in outcome?' ('+outcome.reason+')':''));

@@ -29,6 +29,9 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.CAMERA",
         "android.permission.MODIFY_AUDIO_SETTINGS"
+      ],
+      "blockedPermissions": [
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "web": {
@@ -65,6 +68,17 @@
         "expo-audio",
         {
           "microphonePermission": "Permita gravar mensagens de voz no FERV."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Permita ver suas fotos recentes para enviar no FERV.",
+          "savePhotosPermission": false,
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "photo"
+          ]
         }
       ],
       "expo-video",

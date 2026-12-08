@@ -1,10 +1,10 @@
 import {TEXT_SCALE,useSettings} from '@/lib/settings';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {AppState,FlatList,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,type NativeScrollEvent,type NativeSyntheticEvent} from 'react-native';
+import {AppState,FlatList,Linking,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,type NativeScrollEvent,type NativeSyntheticEvent} from 'react-native';
 import {useRouter} from 'expo-router';
 import {Image} from 'expo-image';
 import {useAuth} from '@/context/AuthProvider';
-import {GhostButton,PrimaryButton,PressScale,Screen} from '@/components/ui';
+import {GhostButton,PrimaryButton,PressScale,Screen,Sheet} from '@/components/ui';
 import {Icon,type IconName} from '@/components/Icon';
 import {Enter} from '@/components/Motion';
 import {type ChatV3Runtime,type LocalChatMessage} from '@/lib/chatV3Runtime';
@@ -12,7 +12,12 @@ import {chatRuntime,chatDevice,takeOverHere,DeviceReplacedError} from '@/lib/cha
 import {sendDirect,receiveDirect} from '@/lib/p2pTransfer';
 import {type MediaPointer} from '@/lib/mediaCrypto';
 import {ChatCallPanel} from '@/components/ChatCallPanel';
-import {ChatMediaActions} from '@/components/ChatMediaActions';
+import {AttachPanel,RECENT_COUNT,type AttachAction} from '@/components/AttachPanel';
+import {VoiceButton} from '@/components/VoiceButton';
+import {pickMedia} from '@/lib/mediaPicker';
+import {photoAccess,recentPhotos,readRecent,type PhotoAccess,type Recent} from '@/lib/recentPhotos';
+import {watchAlbums,grantAlbum,type Album} from '@/lib/albums';
+import * as Location from 'expo-location';
 import {MediaPreview,type PreviewData} from '@/components/MediaPreview';
 import {type PickedMedia} from '@/lib/mediaPicker';
 import {seenText,watchSeen} from '@/lib/notificationState';
@@ -31,6 +36,7 @@ type Remote={device:RemoteDevice;verified:boolean;code:string};
 type Outgoing={key:string;text:string;createdAt:number;failed?:string};
 type Row={kind:'msg';row:LocalChatMessage}|{kind:'out';out:Outgoing};
 const QUICK=['Oi! Tudo bem?','Bora se ver?','Onde você tá?'];
+const MAPS=/https:\/\/maps\.google\.com\/\?q=-?\d{1,2}\.\d+,-?\d{1,3}\.\d+/;
 // Só em memória (somem ao fechar o app): rascunho, última lista exibida e mensagens ainda saindo, por conversa.
 const drafts=new Map<string,string>(),shownRows=new Map<string,LocalChatMessage[]>(),outboxes=new Map<string,Outgoing[]>();
 function dayLabel(t:number){const d=new Date(t),now=new Date(),y=new Date();y.setDate(now.getDate()-1);if(d.toDateString()===now.toDateString())return 'Hoje';if(d.toDateString()===y.toDateString())return 'Ontem';return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'short'});}
@@ -50,6 +56,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  const [attach,setAttach]=useState(false),[call,setCall]=useState<{mode:CallMode;n:number}|null>(null),[showCodes,setShowCodes]=useState(false),[showDevices,setShowDevices]=useState(false),[replaced,setReplaced]=useState(false),[taking,setTaking]=useState(false),[farFromEnd,setFarFromEnd]=useState(false);
  const directAbort=useRef<AbortController|null>(null),lock=useRef(false),validity=useRef(0),list=useRef<FlatList<Row>>(null),mountedAt=useRef(Date.now());
  const syncing=useRef(false),again=useRef(false),maintained=useRef(false);
+ const [photos,setPhotos]=useState<PhotoAccess>('undetermined'),[recents,setRecents]=useState<Recent[]>([]),[albumPick,setAlbumPick]=useState(false),[myAlbums,setMyAlbums]=useState<Album[]>([]),[askLocation,setAskLocation]=useState(false);
  // Promessa que resolve quando este aparelho e o contato estão prontos; quem envia espera por ela em vez de perder o toque.
  const readyRef=useRef<{promise:Promise<{rt:ChatV3Runtime;peer:string}>;resolve:(v:{rt:ChatV3Runtime;peer:string})=>void;reject:(e:unknown)=>void}|null>(null);
  const setDraft=useCallback((v:string)=>{setDraftState(v);if(v)drafts.set(id,v);else drafts.delete(id);},[id]);
@@ -140,6 +147,33 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   requestAnimationFrame(()=>list.current?.scrollToOffset({offset:0,animated:true}));
   void deliver(item);
  }
+ // Painel de anexos do protótipo: Câmera, Galeria, Álbum, Local e as 8 fotos mais recentes.
+ async function loadRecents(ask:boolean){try{const a=await photoAccess(ask);setPhotos(a);if(a==='granted')setRecents(await recentPhotos(RECENT_COUNT));}catch{setPhotos('denied');}}
+ useEffect(()=>{if(attach)void loadRecents(false);},[attach]);
+ useEffect(()=>{if(!albumPick||!uid)return;return watchAlbums(uid,setMyAlbums,e=>setError(friendlyError(e)));},[albumPick,uid]);
+ function sendFile(file:PickedMedia|null){
+  if(!file)return;setAttach(false);
+  void act(async()=>{const r=readyRef.current;if(!r)throw Error('Conversa indisponível.');setStatus('Enviando…');
+   try{const {rt,peer:other}=await r.promise;const row=await rt.sendMedia(id,other,file);showRows(await rt.history(id));if(row.error)throw Error(row.error);}finally{setStatus('');}});
+ }
+ function onAttach(a:AttachAction){
+  if(a==='camera'||a==='gallery')void pickMedia(a).then(sendFile).catch(e=>setError(friendlyError(e)));
+  else if(a==='album'){setAttach(false);setAlbumPick(true);}
+  else {setAttach(false);setAskLocation(true);}
+ }
+ async function shareAlbum(a:Album){
+  setAlbumPick(false);
+  await act(async()=>{const r=readyRef.current;if(!r)throw Error('Conversa indisponível.');const {peer:other}=await r.promise;await grantAlbum(uid,a.id,other,7);});
+  send('🔒 Liberei o álbum "'+a.title+'" para você por 7 dias. Veja em Álbuns › Comigo.');
+ }
+ async function sendLocation(){
+  setAskLocation(false);
+  await act(async()=>{
+   const p=await Location.requestForegroundPermissionsAsync();if(!p.granted)throw Error('Permita a localização para enviar onde você está.');
+   const pos=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced});
+   send('📍 Minha localização agora: https://maps.google.com/?q='+pos.coords.latitude.toFixed(5)+','+pos.coords.longitude.toFixed(5));
+  });
+ }
  const ready=!!runtime&&!!device&&!blocked&&remotes.length>0&&remotes.every(d=>d.verified);
  const waitingPeer=!!device&&synced&&!blocked&&remotes.length===0;
  const presence=blocked?'Conversa indisponível':seen||(prefs.muted?'Silenciada':'Conversa protegida');
@@ -178,7 +212,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
     {row.media.transport==='p2p'?<><SmallBtn label={mine?'Transmitir':'Receber'} onPress={()=>setDirectConfirm(row.media!.mediaId)}/><SmallBtn label="Apagar cópia" onPress={()=>void act(async()=>{await runtime!.removeDirectLocal(row.media!);setStatus('Cópia local apagada.');})}/></>:null}
     {mine&&row.media.transport!=='p2p'?<SmallBtn label="Remover do servidor" onPress={()=>void act(async()=>{await runtime!.removeMedia(row.media!);setStatus('Arquivo removido do servidor. Cópias salvas não são apagadas.');})}/>:null}</View>
     {directConfirm===row.media.mediaId?<View style={{gap:6}}><Text style={st.fileMeta}>O outro aparelho precisa estar com a conversa aberta. A conexão direta pode revelar seu IP ao contato.</Text><SmallBtn label="Confirmar conexão direta" onPress={()=>void transfer(row.media!,mine)}/></View>:null}</View>:null}
-   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':'check'} size={14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
+   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} selectable onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':'check'} size={14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
    {row.status==='pending'?<Pressable onPress={()=>void act(async()=>{const result=await runtime!.retry(id,row.id);if(result.error)setError(result.error);showRows(await runtime!.history(id));})}><Text style={st.retry}>Não enviada · tocar para repetir</Text></Pressable>:null}
   </View></Enter></View>;
  }
@@ -212,13 +246,13 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  {farFromEnd?<PressScale onPress={()=>list.current?.scrollToOffset({offset:0,animated:true})} label="Ir para o fim" style={st.toEnd}><View style={{transform:[{rotate:'-90deg'}]}}><Icon name="back" size={20} stroke={2.4}/></View></PressScale>:null}
  {canWrite?<View style={st.composerWrap}>
   {empty&&!draft?<ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={st.quick}>{QUICK.map((q,i)=><Enter key={q} kind="up" delay={i*40}><PressScale onPress={()=>send(q)} label={q} style={st.quickChip}><Text style={st.quickText}>{q}</Text></PressScale></Enter>)}</ScrollView>:null}
-  {attach&&runtime&&device?<Enter kind="up"><ChatMediaActions open disabled={busy||!!directAbort.current} direct={remotes.length===1} onDirect={async(file:PickedMedia)=>{if(lock.current)throw Error('Aguarde a operação atual.');await act(async()=>{const row=await runtime.directMedia(id,peer,file);showRows(await runtime.history(id));if(row.error)throw Error(row.error);setDirectStatus('Convite enviado. Toque em Transmitir no arquivo e peça ao contato para receber.');});}} onSend={async(file:PickedMedia)=>{if(lock.current)throw new Error('Aguarde a operação atual.');await act(async()=>{const row=await runtime.sendMedia(id,peer,file);showRows(await runtime.history(id));if(row.error)throw new Error(row.error);});}}/></Enter>:null}
   <View style={st.composer}>
-   <PressScale onPress={()=>setAttach(v=>!v)} label={attach?'Fechar anexos':'Anexar'} style={[st.icon,{transform:[{rotate:attach?'45deg':'0deg'}]}]}><Icon name="plus" size={26} stroke={2.2}/></PressScale>
+   <PressScale onPress={()=>setAttach(v=>!v)} label={attach?'Fechar anexos':'Anexar'} style={st.icon}><Icon name={attach?'x':'plus'} size={26} stroke={2.2}/></PressScale>
    <View style={st.inputBox}><Icon name="smile" size={22} color={C.text2}/><TextInput value={draft} onChangeText={setDraft} maxLength={2000} multiline placeholder="Mensagem" placeholderTextColor={C.muted} style={st.input} onFocus={()=>setAttach(false)} accessibilityLabel="Mensagem"/></View>
    {draft.trim()?<Enter kind="pop"><PressScale onPress={()=>send(draft)} label="Enviar" style={st.sendBtn}><Icon name="send" size={22} stroke={2.2}/></PressScale></Enter>
-   :<PressScale onPress={()=>setAttach(true)} label="Gravar áudio" style={st.sendBtn}><Icon name="mic" size={22} stroke={2.2}/></PressScale>}
+   :<VoiceButton disabled={busy} onError={setError} onSend={async f=>{sendFile(f);}}/>}
   </View>
+  {attach?<AttachPanel recents={recents} photosPermission={photos} onAction={onAttach} onPickRecent={rid=>void readRecent(rid).then(sendFile).catch(e=>setError(friendlyError(e)))} onAskPhotos={()=>{if(photos==='denied')void Linking.openSettings();else void loadRecents(true);}} onClose={()=>setAttach(false)}/>:null}
  </View>:null}
  </KeyboardAvoidingView>
  <Modal visible={showCodes} transparent animationType="slide" onRequestClose={()=>setShowCodes(false)}><Pressable style={st.sheetBg} onPress={()=>setShowCodes(false)}/><View style={st.sheet}><View style={st.grip}/><Text style={st.sheetTitle}>Código de segurança</Text><Text style={st.cardText}>Opcional: compare com {name} pessoalmente. Se os números forem iguais, ninguém está no meio da conversa. Se a chave do contato mudar, a conversa trava e avisa.</Text>{remotes.map(r=><Text key={r.device.deviceId} selectable style={st.code}>{r.code||'Sem chave publicada'}</Text>)}{!remotes.length?<Text style={st.cardText}>O contato ainda não ativou a conversa protegida.</Text>:null}<GhostButton title="Fechar" onPress={()=>setShowCodes(false)}/></View></Modal>
@@ -227,6 +261,15 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   {links.length?<Text style={T.label}>Pedidos de vinculação</Text>:null}
   {links.map(l=><View key={l.signingPublicKey} style={{gap:6}}><Text selectable style={T.small}>{l.signingPublicKey}</Text>{approval===l.signingPublicKey?<PrimaryButton title="Códigos conferem, vincular" loading={busy} onPress={()=>void act(async()=>{await runtime!.approveLink(l.signingPublicKey);setApproval('');await refreshDevices();})}/>:<GhostButton title="Comparar e aprovar" onPress={()=>setApproval(l.signingPublicKey)}/>}</View>)}
  </ScrollView><GhostButton title="Fechar" onPress={()=>setShowDevices(false)}/></View></Modal>
+ <Sheet open={albumPick} onClose={()=>setAlbumPick(false)} title="Liberar um álbum">
+  <Text style={st.cardText}>{name||'O contato'} poderá ver o álbum por 7 dias. Você pode tirar o acesso em Álbuns.</Text>
+  {!myAlbums.length?<Text style={st.cardText}>Você ainda não tem álbuns. Crie um na aba Álbuns.</Text>:null}
+  <ScrollView style={{maxHeight:320}} contentContainerStyle={{gap:8}}>{myAlbums.map(a=><PressScale key={a.id} onPress={()=>void shareAlbum(a)} label={'Liberar '+a.title} style={st.albumRow}><Icon name="lock" size={20}/><Text style={st.menuText} numberOfLines={1}>{a.title}</Text></PressScale>)}</ScrollView>
+ </Sheet>
+ <Sheet open={askLocation} onClose={()=>setAskLocation(false)} title="Enviar localização">
+  <Text style={st.cardText}>Envia a sua localização exata de agora para {name||'o contato'}, só nesta conversa.</Text>
+  <PrimaryButton title="Enviar localização atual" loading={busy} onPress={()=>void sendLocation()}/>
+ </Sheet>
  <MediaPreview value={preview} onClose={()=>setPreview(null)}/></Screen>;
 }
 function SmallBtn({label,onPress}:{label:string;onPress:()=>void}){return <PressScale onPress={onPress} label={label} style={st.small}><Text style={st.smallText}>{label}</Text></PressScale>;}
@@ -272,6 +315,8 @@ const st=StyleSheet.create({
  composerWrap:{borderTopWidth:1,borderColor:C.line,paddingTop:8,paddingBottom:8,gap:8,backgroundColor:C.bg},
  quick:{gap:6,paddingHorizontal:10},quickChip:{height:36,paddingHorizontal:14,borderRadius:18,borderWidth:1,borderColor:C.border,backgroundColor:C.bg,justifyContent:'center'},quickText:{fontFamily:F.semibold,fontSize:14,color:C.ink},
  composer:{flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:10},
+ link:{textDecorationLine:'underline'},
+ albumRow:{height:52,borderRadius:16,borderWidth:1,borderColor:C.border,flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:14},
  inputBox:{flex:1,minHeight:48,borderRadius:24,borderWidth:1,borderColor:C.border,flexDirection:'row',alignItems:'center',gap:6,paddingLeft:12,paddingRight:12},
  input:{flex:1,minHeight:46,maxHeight:110,paddingVertical:12,fontFamily:F.regular,fontSize:16,color:C.ink},
  sendBtn:{width:50,height:50,borderRadius:25,backgroundColor:C.yellow,alignItems:'center',justifyContent:'center'},
