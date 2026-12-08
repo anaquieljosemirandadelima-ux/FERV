@@ -9,12 +9,17 @@ import {latestFirst} from './interactions';
 import type { PublicProfile } from './profile';
 
 export const RADII = [10,25,50] as const;
-const HASH = /^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$/;
-export type Nearby = { uid:string; profile:PublicProfile; km:number };
+const HASH = /^[0123456789bcdefghjkmnpqrstuvwxyz]{5}([0123456789bcdefghjkmnpqrstuvwxyz]{4})?$/;
+export type Nearby = { uid:string; profile:PublicProfile; km:number; m?:number };
 export type Relation = { id:string; from:string; to:string; createdAt?:Timestamp; updatedAt?:Timestamp; status?:'pending'|'accepted'|'declined' };
 export type Kind = 'likes'|'requests';
-export const discoveryCell = (pos:LatLng) => geohashForLocation(pos,5);
+// Célula de ~5 m. Só o dono e o servidor leem; os outros recebem apenas a distância.
+export const discoveryCell = (pos:LatLng) => geohashForLocation(pos,9);
 export const coarseDistance = (km:number) => km <= 5 ? 'Até 5 km' : 'Cerca de '+Math.ceil(km/5)*5+' km';
+export function distanceText(row:{km:number;m?:number}){
+  if(row.m===undefined)return coarseDistance(row.km);
+  return row.m<1000?row.m+' m':(row.m/1000).toFixed(row.m%1000?1:0).replace('.',',')+' km';
+}
 export function relationId(from:string,to:string) {
   if(!from || !to || from===to || /[\\/:]/.test(from) || /[\\/:]/.test(to)) throw new Error('Contato inválido.');
   return from+':'+to;
@@ -42,13 +47,13 @@ export async function findNearby(uid:string,hash:string,radius:number):Promise<N
   if(response.status===429)throw Error('Aguarde alguns minutos antes de consultar novamente.');
   if(!response.ok)throw Error('Descoberta indisponível. Atualize sua localização.');
   const data=await response.json() as {rows?:unknown};if(!Array.isArray(data.rows)||data.rows.length>MAX_RESULTS)throw Error('Resposta inválida.');
-  const candidates=new Map<string,number>();
-  for(const item of data.rows){if(!item||typeof item.uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(item.uid)||item.uid===uid||!Number.isInteger(item.km)||item.km<5||item.km>radius||item.km%5!==0||candidates.has(item.uid))throw Error('Resposta inválida.');candidates.set(item.uid,item.km);}
-  const rows:Nearby[]=[],sorted=[...candidates].sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0]));
+  const candidates=new Map<string,number>(),meters=new Map<string,number>();
+  for(const item of data.rows){if(!item||typeof item.uid!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(item.uid)||item.uid===uid||!Number.isInteger(item.km)||item.km<5||item.km>radius||item.km%5!==0||candidates.has(item.uid)||(item.m!==undefined&&(!Number.isInteger(item.m)||item.m<5||item.m>radius*1000+1000)))throw Error('Resposta inválida.');candidates.set(item.uid,item.km);if(item.m!==undefined)meters.set(item.uid,item.m);}
+  const rows:Nearby[]=[],sorted=[...candidates].sort((a,b)=>(meters.get(a[0])??a[1]*1000)-(meters.get(b[0])??b[1]*1000)||a[0].localeCompare(b[0]));
   for(let i=0;i<sorted.length;i+=20){
    if(auth().currentUser?.uid!==uid)throw Error('Sessão alterada.');
    const batch=await Promise.all(sorted.slice(i,i+20).map(async([id,km])=>{
-    try{const snap=await getDocFromServer(doc(db(),'profiles',id));const profile=snap.exists()?snap.data() as PublicProfile:null;return profile?.visible?{uid:id,profile,km}:null;}
+    try{const snap=await getDocFromServer(doc(db(),'profiles',id));const profile=snap.exists()?snap.data() as PublicProfile:null;return profile?.visible?{uid:id,profile,km,...(meters.has(id)?{m:meters.get(id)}:{})}:null;}
     catch(e){if((e as {code?:string}).code==='permission-denied')return null;throw e;}
    }));rows.push(...batch.filter((row):row is Nearby=>row!==null));
   }

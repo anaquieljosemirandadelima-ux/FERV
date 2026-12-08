@@ -54,6 +54,12 @@ export const ICONS = {
   video: "M3 7h12v10H3zM15 10.5l6-3.5v10l-6-3.5",
   weight: "M5 8h14l1 12H4zM9 8a3 3 0 0 1 6 0M12 12v3",
   x: "M6 6l12 12M18 6L6 18",
+  send: "M4 12l16-8-6 16-2.5-6.5zM11.5 13.5L20 4",
+  mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+  file: "M6 3h8l4 4v14H6zM14 3v4h4",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2",
+  key: "M15 9a4 4 0 1 0-3.9 4.9L9 16H7v2H5v2H3v-3l6.1-6.1A4 4 0 0 0 15 9zM16 8h.01",
+  devices: "M4 5h12v9H4zM2 17h16M18 9h4v10h-4z",
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -2,8 +2,10 @@ import {useEffect,useState} from 'react';
 import {AppState,StyleSheet,View,Text} from 'react-native';
 import {usePreventScreenCapture} from 'expo-screen-capture';
 import {C,T} from '@/theme';
+// APK de teste (fora da main) libera capturas para o dono mandar prints. Builds da main continuam protegidos.
+const allowCapture=process.env.EXPO_PUBLIC_FERV_ALLOW_CAPTURE==='true';
 export function PrivacyShield({enabled}:{enabled:boolean}){
- return enabled?<Protected/>:null;
+ return enabled&&!allowCapture?<Protected/>:null;
 }
 function Protected(){
  usePreventScreenCapture('ferv-sensitive');

@@ -6,6 +6,7 @@
     "@expo-google-fonts/inter": "^0.4.2",
     "@open-e2ee/signal-protocol-sdk": "15.0.0",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-community/netinfo": "^12.0.1",
     "@react-native-google-signin/google-signin": "^17.0.0",
     "expo": "~58.0.26",
     "expo-audio": "~58.0.12",

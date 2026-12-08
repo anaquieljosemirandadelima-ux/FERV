@@ -37,7 +37,7 @@ function validDevice(id){check(typeof id==='string'&&DEVICE.test(id),'Invalid de
 function validUid(uid){check(typeof uid==='string'&&ID.test(uid),'Invalid account ID');}
 function validate(operation,payload){
  switch(operation){
-  case 'first':case 'link':case 'resolveDevice':case 'requestLink':case 'approveLink':
+  case 'first':case 'link':case 'resolveDevice':case 'requestLink':case 'approveLink':case 'replace':
    exact(payload,['signingPublicKey']);publicKey(payload.signingPublicKey);break;
   case 'listLinks':
    exact(payload,[]);break;
@@ -73,8 +73,8 @@ function authority({auth,store,now=Date.now}){
  }
  async function issue(token,operation,actor,payload){
   const claims=await user(token);validate(operation,payload);
-  const time=now();if(['first','link','revoke','requestLink','approveLink'].includes(operation))recent(claims,time);
-  if(['first','resolveDevice','requestLink'].includes(operation))check(actor===null,'Device bootstrap must not have an actor');
+  const time=now();if(['first','link','revoke','requestLink','approveLink','replace'].includes(operation))recent(claims,time);
+  if(['first','resolveDevice','requestLink','replace'].includes(operation))check(actor===null,'Device bootstrap must not have an actor');
   else validDevice(actor);
   const id=randomBytes(32).toString('hex'),challenge={id,uid:claims.uid,actor,operation,payloadHash:digest(payload),expiresAt:time+CHALLENGE_MS};
   await store.atomic(async tx=>{
@@ -98,9 +98,9 @@ function authority({auth,store,now=Date.now}){
    validate(ch.operation,payload);check(ch.payloadHash===digest(payload),'Challenge payload changed');
    const accountState=await tx.get(account(uid));
    const registered=await tx.get('users/'+uid);check(registered,'Account not registered');check(!await tx.get('accountRestrictions/'+uid),'Account restricted');
-   if(['first','link','revoke','requestLink','approveLink'].includes(ch.operation))recent(claims,time);
+   if(['first','link','revoke','requestLink','approveLink','replace'].includes(ch.operation))recent(claims,time);
    let actor=null;
-   if(['first','resolveDevice','requestLink'].includes(ch.operation)){
+   if(['first','resolveDevice','requestLink','replace'].includes(ch.operation)){
     check(ch.actor===null,'Invalid bootstrap actor');
     if(ch.operation==='first')check(!accountState,'Account already provisioned');
     verifyProof(ch,payload.signingPublicKey,signature);
@@ -120,6 +120,18 @@ function authority({auth,store,now=Date.now}){
     check(pending.length<8,'Too many pending links');
     tx.set(account(uid),{...accountState,pendingLinks:[...pending,{signingPublicKey:payload.signingPublicKey,expiresAt:time+600000}]});
     result={pending:true};
+   }else if(ch.operation==='replace'){
+    // Igual ao WhatsApp: entrar com o Google num celular novo desativa os aparelhos anteriores (exige login recente).
+    check(accountState,'Account not provisioned');
+    const signingPath=account(uid)+'/signingKeys/'+payload.signingPublicKey;
+    check(!(await tx.get(signingPath)),'Device signing key already registered');
+    const olds=[];for(const id of accountState.devices??[]){const d=await tx.get(device(uid,id));if(d&&d.active===true)olds.push([id,d]);}
+    for(const [id,d] of olds)tx.set(device(uid,id),{signingPublicKey:d.signingPublicKey,active:false,version:d.version,createdAt:d.createdAt,revokedAt:time});
+    tx.create(signingPath,{deviceId:allocated});
+    tx.create(device(uid,allocated),{signingPublicKey:payload.signingPublicKey,active:true,version:0,createdAt:time});
+    tx.set(account(uid),{activeCount:1,revision:(accountState.revision??0)+1,devices:[allocated],pendingLinks:[]});
+    tx.set('chatV3Wake/'+uid,{updatedAt:time,revision:ch.id});
+    result={deviceId:allocated,replaced:olds.length};
    }else if(ch.operation==='listLinks'){
     result={links:(accountState.pendingLinks??[]).filter(x=>x.expiresAt>time)};
    }else if(ch.operation==='first'||ch.operation==='link'||ch.operation==='approveLink'){

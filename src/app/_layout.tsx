@@ -16,6 +16,7 @@ import { friendlyError } from '@/lib/errors';
 import { ActivityIndicator, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
+import {OfflineGate,PinGate} from '@/components/AppGates';
 import {CallInviteProvider} from '@/context/CallInviteProvider';
 import {NotificationProvider} from '@/context/NotificationProvider';
 import { AuthProvider, useAuth } from '@/context/AuthProvider';
@@ -97,12 +98,16 @@ function Gate() {
         <Stack.Screen name="seguranca-conversas" />
         <Stack.Screen name="moderacao" />
         <Stack.Screen name="privacidade" />
+        <Stack.Screen name="permissoes" options={{ animation: reduced ? 'none' : 'fade', gestureEnabled: false }} />
+        <Stack.Screen name="pessoa/[uid]" />
+        <Stack.Screen name="solicitacoes" />
+        <Stack.Screen name="configuracoes" />
       </Stack.Protected>
       <Stack.Protected guard={__DEV__}>
         <Stack.Screen name="dev/anexos" />
         <Stack.Screen name="dev/abas" />
       </Stack.Protected>
-    </Stack><PrivacyShield enabled={status==='ready'&&sensitive}/></CallInviteProvider></NotificationProvider>
+    </Stack><PrivacyShield enabled={status==='ready'&&sensitive}/><PinGate enabled={status==='ready'}/><OfflineGate enabled={status==='ready'}/></CallInviteProvider></NotificationProvider>
   );
 }
 

@@ -1,20 +1,24 @@
-import { useRef, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { C, F, R, S, T } from '@/theme';
 import {useReducedMotion} from '@/lib/useReducedMotion';
 import { Icon, type IconName } from './Icon';
 
 /** Botão que encolhe de leve ao tocar (mesmo efeito do protótipo). */
+const OUTER_KEYS = ['position', 'top', 'left', 'right', 'bottom', 'zIndex', 'flex', 'alignSelf', 'width', 'height', 'margin', 'marginTop', 'marginBottom', 'marginLeft', 'marginRight', 'marginHorizontal', 'marginVertical'] as const;
 export function PressScale({ onPress, children, style, disabled, label, role = 'button' }: {
-  onPress?: () => void; children: ReactNode; style?: ViewStyle | ViewStyle[]; disabled?: boolean; label?: string; role?: 'button' | 'tab' | 'link';
+  onPress?: () => void; children: ReactNode; style?: StyleProp<ViewStyle>; disabled?: boolean; label?: string; role?: 'button' | 'tab' | 'link';
 }) {
   const v = useRef(new Animated.Value(1)).current,reduced=useReducedMotion();
   const to = (n: number) => {if(reduced){v.stopAnimation();v.setValue(1);return;}Animated.spring(v, { toValue: n, useNativeDriver: false, speed: 40, bounciness: 6 }).start();};
+  // Posição e margens ficam no Pressable (área de toque); o resto no miolo animado.
+  const flat = (StyleSheet.flatten(style) ?? {}) as Record<string, unknown>, outer: Record<string, unknown> = {}, inner: Record<string, unknown> = { ...flat };
+  for (const k of OUTER_KEYS) if (flat[k] !== undefined) { outer[k] = flat[k]; if (k !== 'width' && k !== 'height' && k !== 'flex') delete inner[k]; else if (typeof flat[k] === 'string') inner[k] = '100%'; }
   return (
-    <Pressable onPress={onPress} disabled={disabled} onPressIn={() => to(0.94)} onPressOut={() => to(1)}
+    <Pressable onPress={onPress} disabled={disabled} onPressIn={() => to(0.94)} onPressOut={() => to(1)} style={outer as ViewStyle}
       accessibilityRole={role} accessibilityLabel={label} accessibilityState={{ disabled: !!disabled }}>
-      <Animated.View style={[style as ViewStyle, { transform: [{ scale: v }] }]}>{children}</Animated.View>
+      <Animated.View style={[inner as ViewStyle, { transform: [{ scale: v }] }]}>{children}</Animated.View>
     </Pressable>
   );
 }
@@ -121,3 +125,41 @@ export const s = StyleSheet.create({
   notYet: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: S.x3, gap: 10, paddingBottom: 120 },
   notYetIcon: { width: 76, height: 76, borderRadius: 38, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
 });
+
+/** Interruptor amarelo com bolinha animada (".knob" do protótipo). */
+export function Toggle({ value, onChange, label, disabled }: { value: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  const reduced = useReducedMotion();
+  const x = useRef(new Animated.Value(value ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduced) { x.setValue(value ? 1 : 0); return; }
+    Animated.spring(x, { toValue: value ? 1 : 0, useNativeDriver: false, speed: 16, bounciness: 9 }).start();
+  }, [value, reduced, x]);
+  return (
+    <Pressable onPress={() => !disabled && onChange(!value)} accessibilityRole="switch" accessibilityLabel={label} accessibilityState={{ checked: value, disabled: !!disabled }} hitSlop={8}>
+      <Animated.View style={[s2.track, { opacity: disabled ? 0.5 : 1, backgroundColor: x.interpolate({ inputRange: [0, 1], outputRange: [C.borderStrong, C.yellow] }) }]}>
+        <Animated.View style={[s2.knob, { transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, 20] }) }] }]} />
+      </Animated.View>
+    </Pressable>
+  );
+}
+const s2 = StyleSheet.create({
+  track: { width: 52, height: 32, borderRadius: 16, padding: 3, justifyContent: 'center' },
+  sheetBg: { flex: 1, backgroundColor: 'rgba(17,24,39,.4)' },
+  sheet: { backgroundColor: '#FFFFFF', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20, gap: 12, maxHeight: '85%' },
+  grip: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: '#D1D5DB', marginBottom: 4 },
+  knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#FFFFFF', shadowColor: '#111827', shadowOpacity: 0.3, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 2 },
+});
+
+/** Folha que sobe de baixo, com fundo escurecido (".sheet" do protótipo). */
+export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title?: string; children: ReactNode }) {
+  return (
+    <Modal visible={open} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      <Pressable style={s2.sheetBg} onPress={onClose} accessibilityLabel="Fechar" />
+      <SafeAreaView edges={['bottom']} style={s2.sheet}>
+        <View style={s2.grip} />
+        {title ? <Text style={[T.sheetTitle, { marginBottom: 4 }]}>{title}</Text> : null}
+        {children}
+      </SafeAreaView>
+    </Modal>
+  );
+}

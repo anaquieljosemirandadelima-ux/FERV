@@ -1,10 +1,29 @@
+import { useEffect } from 'react';
+import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
 import {useNotificationState} from '@/context/NotificationProvider';
 import { DiscoveryProvider } from '@/context/DiscoveryProvider';
+import { useAuth } from '@/context/AuthProvider';
+import { onboardingKey } from '@/lib/onboarding';
 import { Tabs } from 'expo-router/js-tabs';
 import { TabBar, TABS } from '@/components/TabBar';
 
 export default function TabsLayout() {
   const {unread}=useNotificationState();
+  const uid=useAuth().user?.uid??'',router=useRouter();
+  // Primeiro acesso: mostrar a tela de permissões uma vez (localização ainda não decidida).
+  useEffect(()=>{
+    if(!uid)return;let live=true;
+    void (async()=>{
+      if(await AsyncStorage.getItem(onboardingKey(uid))==='1')return;
+      const p=await Location.getForegroundPermissionsAsync().catch(()=>null);
+      if(!live)return;
+      if(p&&p.status!=='undetermined'){await AsyncStorage.setItem(onboardingKey(uid),'1');return;}
+      router.push('/permissoes');
+    })().catch(()=>{});
+    return()=>{live=false;};
+  },[uid,router]);
   return (
     <DiscoveryProvider><Tabs
       screenOptions={{ headerShown: false, animation: 'shift' }}

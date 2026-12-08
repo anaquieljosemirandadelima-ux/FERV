@@ -13,8 +13,8 @@ import {useReducedMotion} from '@/lib/useReducedMotion';
 import {friendlyError} from '@/lib/errors';
 import {C,T} from '@/theme';
 type Session={control:AbortController;id?:string;media?:CallPeer;remote:RemoteDevice;incoming:boolean;mode:CallMode;polling:boolean;answerApplied:boolean;accepted:boolean;startedAt?:number;lastPoll?:number};
-type Props={runtime:ChatV3Runtime;requestId:string;peer:string;name:string;ready:boolean;remotes:{device:RemoteDevice;verified:boolean}[];disabled:boolean};
-export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disabled}:Props){
+type Props={runtime:ChatV3Runtime;requestId:string;peer:string;name:string;ready:boolean;remotes:{device:RemoteDevice;verified:boolean}[];disabled:boolean;request?:{mode:CallMode;n:number}|null;hideButtons?:boolean};
+export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disabled,request,hideButtons}:Props){
  const reduced=useReducedMotion(),invite=useCallInvite(),incoming=invite?.requestId===requestId&&invite.deviceId===runtime.deviceId&&invite.other===peer?invite:null;
  const [confirm,setConfirm]=useState<CallMode|null>(null),[selected,setSelected]=useState<string|null>(null),[shown,setShown]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState(''),[mode,setMode]=useState<CallMode>('audio'),[local,setLocal]=useState<Stream|null>(null),[remote,setRemote]=useState<Stream|null>(null),[mic,setMic]=useState(true),[camera,setCamera]=useState(true),[seconds,setSeconds]=useState(0);
  const session=useRef<Session|null>(null),mounted=useRef(true);
@@ -53,9 +53,11 @@ export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disable
   }catch(e){if(valid(s))stop(friendlyError(e));}
  }
  const trusted=remotes.filter(d=>d.verified);
+ // Botões de chamada no cabeçalho da conversa (vídeo) e no menu (áudio).
+ useEffect(()=>{if(!request||!ready||session.current)return;setSelected(trusted[0]?.device.deviceId??null);setConfirm(request.mode);},[request?.n]);
  async function accept(){if(!incoming)return;try{const c=await runtime.pollCall(incoming.callId),d=trusted.find(x=>x.device.deviceId===c.callerDevice);if(!d)throw Error('Verifique o aparelho do contato antes de atender.');await start(incoming.mode,d.device,incoming.callId);}catch(e){setError(friendlyError(e));}}
  return <View style={{gap:6,paddingHorizontal:12}}>
- {ready&&!shown?<View style={st.row}><PressScale label="Ligar por áudio" disabled={disabled||!trusted.length} onPress={()=>{setSelected(trusted[0]?.device.deviceId??null);setConfirm('audio');}} style={st.action}><Icon name="phone" size={21}/><Text style={T.label}>Áudio</Text></PressScale><PressScale label="Ligar por vídeo" disabled={disabled||!trusted.length} onPress={()=>{setSelected(trusted[0]?.device.deviceId??null);setConfirm('video');}} style={st.action}><Icon name="video" size={21}/><Text style={T.label}>Vídeo</Text></PressScale></View>:null}
+ {ready&&!shown&&!hideButtons?<View style={st.row}><PressScale label="Ligar por áudio" disabled={disabled||!trusted.length} onPress={()=>{setSelected(trusted[0]?.device.deviceId??null);setConfirm('audio');}} style={st.action}><Icon name="phone" size={21}/><Text style={T.label}>Áudio</Text></PressScale><PressScale label="Ligar por vídeo" disabled={disabled||!trusted.length} onPress={()=>{setSelected(trusted[0]?.device.deviceId??null);setConfirm('video');}} style={st.action}><Icon name="video" size={21}/><Text style={T.label}>Vídeo</Text></PressScale></View>:null}
  {incoming&&!shown?<View style={{gap:7}}><Notice>{incoming.mode==='video'?'Chamada de vídeo':'Chamada de áudio'} recebida. Atenda somente se reconhecer o contato. A conexão direta pode revelar seu IP ao outro aparelho.</Notice><PrimaryButton title="Atender" disabled={!ready||disabled} onPress={()=>void accept()}/><GhostButton title="Recusar" onPress={()=>void runtime.endCall(incoming.callId,true).catch(e=>setError(friendlyError(e)))}/></View>:null}
  {confirm&&!shown?<View style={{gap:6}}><Notice>O microfone{confirm==='video'?' e a câmera':''} serão ativados. A conexão direta pode revelar seu IP ao contato e depende da rede.</Notice>{trusted.length>1?trusted.map(d=><GhostButton key={d.device.deviceId} title={(selected===d.device.deviceId?'Selecionado: ':'Aparelho: ')+d.device.deviceId.slice(0,10)} onPress={()=>setSelected(d.device.deviceId)}/>):null}<PrimaryButton title="Confirmar chamada" disabled={disabled} onPress={()=>{const d=trusted.find(x=>x.device.deviceId===selected);if(d)void start(confirm,d.device);}}/><GhostButton title="Cancelar" onPress={()=>setConfirm(null)}/></View>:null}
  {error?<Text style={[T.small,{color:C.danger}]}>{error}</Text>:null}

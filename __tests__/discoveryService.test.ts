@@ -13,7 +13,7 @@ function setup(){
  return {map,auth,service:discoveryService({auth,db,now:()=>now})};
 }
 test('returns only eligible nearby IDs and distance bands, never raw cells',async()=>{
- const {service,auth}=setup();expect(await service.nearby('token',{radius:25})).toEqual({rows:[{uid:'bob',km:5}]});expect(auth.verifyIdToken).toHaveBeenCalledWith('token',true);
+ const {service,auth}=setup();expect(await service.nearby('token',{radius:25})).toEqual({rows:[{uid:'bob',km:5,m:1000}]});expect(auth.verifyIdToken).toHaveBeenCalledWith('token',true);
  expect(geohashForLocation(cellCenter(hash),5)).toBe(hash);
 });
 test('rejects arbitrary location and unauthenticated or restricted callers',async()=>{
@@ -25,4 +25,12 @@ test('requires caller location consent and limits repeated queries',async()=>{
  const {service,map}=setup();for(let i=0;i<6;i++)expect((await service.nearby('token',{radius:10})).rows).toHaveLength(1);
  expect(await service.nearby('token',{radius:10})).toEqual({rateLimited:true});
  map.delete('discoveries/alice');await expect(service.nearby('token',{radius:10})).rejects.toThrow();
+});
+
+test('distância de 5 m para todos com GPS fino',()=>{
+ const {meters}=require('../server/chat-v3/discovery.cjs');
+ const me:[number,number]=[-3.7319,-38.5267],other=geohashForLocation([-3.7322,-38.5267],9);
+ expect(meters(me,{geohash:other,exact:true})).toBe(35);
+ expect(meters(me,{geohash:other})).toBe(35);
+ expect(meters(me,{geohash:geohashForLocation([-3.7322,-38.5267],5),exact:true})).toBeGreaterThanOrEqual(1000);
 });
