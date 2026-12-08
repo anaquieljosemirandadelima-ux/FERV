@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Animated,PanResponder,Pressable,StyleSheet,Text,View} from 'react-native';
+import {Animated,PanResponder,Pressable,StyleSheet,Text,View,Linking} from 'react-native';
 import {useAudioRecorder,useAudioRecorderState,RecordingPresets,requestRecordingPermissionsAsync,getRecordingPermissionsAsync,setAudioModeAsync} from 'expo-audio';
 import {Icon} from './Icon';
 import {readRecording,type PickedMedia} from '@/lib/mediaPicker';
@@ -34,7 +34,13 @@ export function VoiceButton({onSend,onError,disabled}:{onSend:(f:PickedMedia)=>P
  useEffect(()=>{if(active&&state.durationMillis>=MAX_MS)void finish();},[state.durationMillis,active]);// eslint-disable-line react-hooks/exhaustive-deps
  async function begin(){
   const p=await getRecordingPermissionsAsync();
-  if(!p.granted){const r=await requestRecordingPermissionsAsync();if(!r.granted)cb.current.onError('Permita o microfone para gravar áudio.');return false;}
+  if(!p.granted){
+   // Recusa definitiva: o Android não pergunta mais; leva para as configurações do app.
+   if(!p.canAskAgain){cb.current.onError('O microfone está bloqueado para o FERV. Libere em Configurações > Permissões > Microfone.');void Linking.openSettings().catch(()=>{});return false;}
+   const r=await requestRecordingPermissionsAsync();
+   if(!r.granted)cb.current.onError(r.canAskAgain?'Permita o microfone para gravar áudio.':'O microfone está bloqueado para o FERV. Libere em Configurações > Permissões > Microfone.');
+   return false;
+  }
   if(!holding.current)return false;
   await setAudioModeAsync({allowsRecording:true,playsInSilentMode:true});
   await recorder.prepareToRecordAsync();

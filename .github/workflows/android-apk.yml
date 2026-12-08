@@ -173,13 +173,89 @@ jobs:
           unzip -tq apk/FERV.apk
           (cd apk && sha256sum FERV.apk > SHA256SUMS.txt)
           cat apk/SHA256SUMS.txt
+      - name: Audit final APK (permissions, backup, 16 KB alignment)
+        run: |
+          set -euo pipefail
+          tools_dir="$(find "${ANDROID_HOME:?}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools_dir/aapt" dump permissions apk/FERV.apk | tee apk/permissions.txt
+          "$tools_dir/aapt" dump xmltree apk/FERV.apk AndroidManifest.xml > apk/manifest-tree.txt
+          echo "::notice title=APK permissions::$(grep -o "name='[^']*'" apk/permissions.txt | sed "s/name='//;s/'//" | tr '\n' ' ')"
+          grep -q "android.permission.RECORD_AUDIO" apk/permissions.txt || { echo "::error title=APK audit::RECORD_AUDIO ausente"; exit 1; }
+          if grep -q "SYSTEM_ALERT_WINDOW" apk/permissions.txt; then echo "::error title=APK audit::SYSTEM_ALERT_WINDOW presente"; exit 1; fi
+          backup="$(grep -A0 'android:allowBackup' apk/manifest-tree.txt | head -n 1 || true)"
+          echo "::notice title=allowBackup::${backup:-ausente}"
+          echo "$backup" | grep -q "=(type 0x12)0x0" || { echo "::error title=APK audit::allowBackup não está false"; exit 1; }
+          echo "::notice title=Version::$(grep -o "versionCode='[0-9]*' versionName='[^']*'" apk/badging.txt) $(grep -o "sdkVersion:'[0-9]*'" apk/badging.txt) $(grep -o "targetSdkVersion:'[0-9]*'" apk/badging.txt)"
+          if "$tools_dir/zipalign" -c -P 16 -v 4 apk/FERV.apk > apk/zipalign.txt; then echo "::notice title=zipalign 16 KB::OK"; else echo "::error title=zipalign 16 KB::falhou"; tail -n 20 apk/zipalign.txt; exit 1; fi
+          python3 - <<'PY'
+          import zipfile,struct
+          bad=[];n=0
+          with zipfile.ZipFile('apk/FERV.apk') as z:
+              for i in z.infolist():
+                  if not (i.filename.startswith('lib/') and i.filename.endswith('.so')):continue
+                  n+=1;d=z.read(i)
+                  if d[:4]!=b'\x7fELF' or d[4]!=2:continue
+                  phoff=struct.unpack_from('<Q',d,0x20)[0];phentsize,phnum=struct.unpack_from('<HH',d,0x36)
+                  for k in range(phnum):
+                      o=phoff+k*phentsize;ptype=struct.unpack_from('<I',d,o)[0]
+                      if ptype==1 and struct.unpack_from('<Q',d,o+48)[0]<16384:bad.append(i.filename);break
+          open('apk/elf-alignment.txt','w').write('\n'.join(bad) or 'ok')
+          print(f"::notice title=ELF 16 KB::{n} bibliotecas nativas, {len(bad)} sem alinhamento 16 KB"+(': '+', '.join(b.split('/')[-1] for b in bad[:12]) if bad else ''))
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: FERV-APK
           path: |
             apk/FERV.apk
+            apk/permissions.txt
+            apk/zipalign.txt
+            apk/elf-alignment.txt
             apk/signing.txt
             apk/badging.txt
             apk/SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 7
+  # Execução real do APK final num emulador Android 14 (x86_64 com tradução ARM): instala, abre,
+  # confere que o processo segue vivo, procura crash/ANR no logcat e guarda uma captura da tela.
+  emulator-smoke:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FERV-APK
+          path: apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Install and launch on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            mkdir -p smoke
+            adb logcat -c
+            adb install -r apk/FERV.apk 2>&1 | tee smoke/install.txt
+            start=$(date +%s%3N); adb shell am start -W -n com.fervo.app/.MainActivity 2>&1 | tee smoke/start.txt
+            sleep 30
+            adb shell pidof com.fervo.app > smoke/pid.txt || echo "morto" > smoke/pid.txt
+            adb exec-out screencap -p > smoke/tela-inicial.png || true
+            adb logcat -d > smoke/logcat.txt || true
+            grep -E "FATAL EXCEPTION|ANR in com.fervo.app|Process: com.fervo.app" smoke/logcat.txt > smoke/crashes.txt || true
+            echo "::notice title=Emulador install::$(tail -n 1 smoke/install.txt)"
+            echo "::notice title=Emulador abertura::$(grep -E 'TotalTime|WaitTime|Status' smoke/start.txt | tr '\n' ' ')"
+            echo "::notice title=Emulador processo após 30 s::$(cat smoke/pid.txt)"
+            echo "::notice title=Emulador crashes/ANR::$(wc -l < smoke/crashes.txt) linhas $(head -c 300 smoke/crashes.txt | tr '\n' ' ')"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: FERV-emulator-smoke
+          path: smoke/
           retention-days: 7
