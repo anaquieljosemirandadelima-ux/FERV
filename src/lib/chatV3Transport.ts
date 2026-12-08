@@ -11,7 +11,7 @@ export function canonical(value:Json):string{
 }
 function bytes(s:string){return Uint8Array.from(s.split('').map(c=>c.charCodeAt(0)));}
 export function challengeText(ch:Challenge){return bytes(canonical(['ferv-chat-device-v3',ch.uid,ch.actor,ch.operation,ch.payloadHash,ch.id,ch.expiresAt]));}
-export type TransportOptions={url:string;uid:string;getToken:()=>Promise<string>;seed:Uint8Array;hash:(text:string)=>Promise<string>;fetcher?:typeof fetch};
+export type TransportOptions={url:string;uid:string;getToken:()=>Promise<string>;seed:Uint8Array;hash:(text:string)=>Promise<string>;fetcher?:typeof fetch;random?:(n:number)=>Uint8Array};
 export function createChatV3Transport(options:TransportOptions){
  const {uid,getToken,seed,hash}=options;
  const url=new URL(options.url);
@@ -21,6 +21,8 @@ export function createChatV3Transport(options:TransportOptions){
  const fetcher=options.fetcher??fetch;
  // Uma ida por operação (/call) quando o servidor aceita; senão, o fluxo antigo de duas idas.
  let direct=true,offset=0;
+ // Aleatório lido na hora (não no carregamento do tweetnacl): no Android o gerador do Expo é instalado depois.
+ const random=options.random??((n:number)=>{const c=globalThis.crypto;if(typeof c?.getRandomValues!=='function')throw new Error('Fonte de aleatoriedade segura indisponível.');return c.getRandomValues(new Uint8Array(n));});
  async function post(path:string,body:object){
   const token=await getToken();
   const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),20000);
@@ -35,7 +37,7 @@ export function createChatV3Transport(options:TransportOptions){
  async function call<T>(operation:string,actor:string|null,payload:{[key:string]:Json},newSeed?:Uint8Array):Promise<T>{
   const payloadHash=await hash(canonical(payload));
   if(direct){
-   const mine:Challenge={id:hex(nacl.randomBytes(32)),uid,actor,operation,payloadHash,expiresAt:Date.now()+offset+60000};
+   const mine:Challenge={id:hex(random(32)),uid,actor,operation,payloadHash,expiresAt:Date.now()+offset+60000};
    const proof=challengeText(mine);
    try{return await post('/call',{challenge:mine,payload,signature:hex(nacl.sign.detached(proof,signing.secretKey)),...(newSeed?{newSignature:hex(nacl.sign.detached(proof,nacl.sign.keyPair.fromSeed(newSeed).secretKey))}:{})});}
    catch(e){

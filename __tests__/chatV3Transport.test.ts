@@ -37,3 +37,11 @@ test('não assina desafio de outra conta nem usa HTTP',async()=>{
  expect(f).toHaveBeenCalledTimes(2);
  expect(()=>createChatV3Transport({...opts,url:'http://example.invalid'})).toThrow(/HTTPS/);
 });
+
+test('uma ida não depende do gerador interno do tweetnacl (no PRNG no Android)',async()=>{
+ const spy=jest.spyOn(nacl,'randomBytes').mockImplementation(()=>{throw new Error('no PRNG');});
+ const f=jest.fn(async()=>({ok:true,headers:{get:()=>null},json:async()=>({deviceId:'d'.repeat(32)})})) as unknown as typeof fetch;
+ const t=createChatV3Transport({url:'https://example.invalid',uid:'ana',getToken:async()=>'test',seed,hash,fetcher:f,random:n=>new Uint8Array(n).fill(7)});
+ expect(await t.enroll()).toEqual({deviceId:'d'.repeat(32)});
+ spy.mockRestore();
+});

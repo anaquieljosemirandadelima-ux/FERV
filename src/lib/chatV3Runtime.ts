@@ -25,7 +25,7 @@ export async function openChatV3(uid:string){
   await assertLocalDeletionNotPending(uid);assertSession(uid);
   let identity=await storage.getIdentityKey();if(!identity){identity=await generateIdentityKeyPair();await storage.storeIdentityKey(identity);await storage.setLocalRegistrationId(identity.registrationId);}
   const seed=base64ToBytes(identity.signingKey.privateKey);if(seed.length!==32)throw new Error('Chave de assinatura inválida.');
-  const transport=createChatV3Transport({url:chatV3Url,uid,seed,hash,getToken:async()=>{assertSession(uid);return auth().currentUser!.getIdToken();}});
+  const transport=createChatV3Transport({url:chatV3Url,uid,seed,hash,random:Crypto.getRandomBytes,getToken:async()=>{assertSession(uid);return auth().currentUser!.getIdToken();}});
   seed.fill(0);
   return new ChatV3Runtime(uid,storage,transport,{hash,random:Crypto.getRandomBytesAsync,assertSession:()=>assertSession(uid)});
  }catch(e){await storage.close();throw e;}

@@ -16,6 +16,7 @@ import { DEFAULT_FILTERS, filterNearby, type NearbyFilters } from '@/lib/discove
 import { rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
 import { C, F } from '@/theme';
+import { sizedPhoto } from '@/lib/photoSize';
 
 type ChipId = 'all' | 'fav' | 'liked';
 // Cache em memória por conta+lugar+raio, e uma única consulta em andamento por chave (toques rápidos não duplicam).
@@ -145,7 +146,7 @@ export default function Perto() {
 function Tile({ width, name, photo, distance, liked, fav, onOpen, onLike }: { width: number; name: string; photo: string | null; distance: string; liked: boolean; fav: boolean; onOpen: () => void; onLike: () => void }) {
   return (
     <PressScale onPress={onOpen} label={'Ver perfil de ' + name} style={[st.tile, { width }]}>
-      {photo ? <Image source={{ uri: photo }} style={StyleSheet.absoluteFill} contentFit="cover" transition={450} accessible={false} />
+      {photo ? <Image source={{ uri: sizedPhoto(photo) ?? photo }} style={StyleSheet.absoluteFill} contentFit="cover" transition={450} accessible={false} />
         : <View style={[StyleSheet.absoluteFill, st.noPhoto]}><Icon name="user" size={40} color={C.muted} /></View>}
       <Svg style={st.shade} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
         <Defs><LinearGradient id="t" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#000" stopOpacity={0} /><Stop offset="1" stopColor="#000" stopOpacity={0.72} /></LinearGradient></Defs>
@@ -153,7 +154,7 @@ function Tile({ width, name, photo, distance, liked, fav, onOpen, onLike }: { wi
       </Svg>
       {fav ? <View style={st.favTag}><Icon name="star" size={14} stroke={2.4} /></View> : null}
       <View style={st.info} pointerEvents="none">
-        <Text style={st.name} numberOfLines={1}>{name}</Text>
+        <Text style={st.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{name}</Text>
         <View style={st.distRow}><Icon name="pin" size={14} color="#FFFFFF" stroke={2.2} /><Text style={st.dist} numberOfLines={1}>{distance}</Text></View>
       </View>
       <PressScale onPress={onLike} label={(liked ? 'Descurtir ' : 'Curtir ') + name} style={[st.heart, { backgroundColor: liked ? C.yellow : 'rgba(255,255,255,.85)' }]}>
@@ -199,7 +200,7 @@ const st = StyleSheet.create({
   shade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 96 },
   favTag: { position: 'absolute', top: 8, left: 8, width: 26, height: 26, borderRadius: 13, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
   info: { position: 'absolute', left: 10, right: 8, bottom: 10, gap: 2 },
-  name: { fontFamily: F.heavy, fontSize: 19, letterSpacing: -0.3, color: '#FFFFFF' },
+  name: { fontFamily: F.heavy, fontSize: 19, letterSpacing: -0.3, color: '#FFFFFF', marginRight: 36 },
   distRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: 36 },
   dist: { fontFamily: F.regular, fontSize: 15, color: '#FFFFFF', flexShrink: 1 },
   heart: { position: 'absolute', right: 8, bottom: 10, width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
