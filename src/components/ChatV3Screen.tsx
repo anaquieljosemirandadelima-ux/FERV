@@ -40,11 +40,12 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  const [rows,setRows]=useState<LocalChatMessage[]>([]),[remotes,setRemotes]=useState<Remote[]>([]),[links,setLinks]=useState<Link[]>([]),[own,setOwn]=useState<RemoteDevice[]>([]),[prefs,setPrefs]=useState<Preferences>({muted:false,archived:false});
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[draft,setDraft]=useState(''),[status,setStatus]=useState(''),[connected,setConnected]=useState(false),[syncReady,setSyncReady]=useState(false),[options,setOptions]=useState(false),[approval,setApproval]=useState(''),[retry,setRetry]=useState(0),[directStatus,setDirectStatus]=useState(''),[directProgress,setDirectProgress]=useState(0),[directConfirm,setDirectConfirm]=useState<string|null>(null),[preview,setPreview]=useState<PreviewData|null>(null);
  const [attach,setAttach]=useState(false),[call,setCall]=useState<{mode:CallMode;n:number}|null>(null),[showCodes,setShowCodes]=useState(false),[showDevices,setShowDevices]=useState(false);
- const directAbort=useRef<AbortController|null>(null),autoEnroll=useRef(false);
+ const directAbort=useRef<AbortController|null>(null),autoEnroll=useRef(false),allowReset=useRef(false);
+ const [replaced,setReplaced]=useState(false);
  const lock=useRef(false),validity=useRef(0),scroll=useRef<ComponentRef<typeof ScrollView>>(null);
  useEffect(()=>{
   const g=++validity.current;let active=true,instance:ChatV3Runtime|undefined,stop:(()=>void)|undefined;
-  setRuntime(null);setDevice(null);setRows([]);setDraft('');setRemotes([]);setLinks([]);setOwn([]);setError('');setConnected(false);setSyncReady(false);setLoading(true);autoEnroll.current=false;
+  setRuntime(null);setDevice(null);setReplaced(false);setRows([]);setDraft('');setRemotes([]);setLinks([]);setOwn([]);setError('');setConnected(false);setSyncReady(false);setLoading(true);autoEnroll.current=false;
   const valid=()=>active&&g===validity.current;
   const task=closing.catch(()=>{}).then(async()=>{
    if(!valid()||!uid||!id)return;
@@ -53,8 +54,10 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
    let opened=await openChatV3(uid);instance=opened;if(!valid())return;
    let resolved;
    try{resolved=await opened.resolve();}catch(e){
-    // Este celular foi substituído por outro: gera chaves novas e assume de novo, sem pedir nada.
+    // Este celular foi substituído por outro. Só apaga o banco local (histórico e álbuns daqui) depois de um toque da pessoa.
     if(!(e instanceof Error)||!/revogado/.test(e.message))throw e;
+    if(!allowReset.current){if(valid())setReplaced(true);return;}
+    allowReset.current=false;
     await opened.close();await resetV3Store(uid);if(!valid())return;
     opened=await openChatV3(uid);instance=opened;if(!valid())return;resolved=await opened.resolve();
    }
@@ -136,6 +139,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  {error?<Enter kind="drop" style={st.alert}><Text style={st.alertText}>{error}</Text><PressScale onPress={()=>{setError('');setRetry(v=>v+1);}} label="Tentar novamente" style={st.alertBtn}><Text style={st.alertBtnText}>Tentar novamente</Text></PressScale></Enter>:null}
  {status?<Text style={st.system}>{status}</Text>:null}
  {directStatus?<View style={st.alert}><Text style={st.alertText}>{directStatus} {Math.round(directProgress*100)}%</Text>{directAbort.current?<GhostButton title="Cancelar" onPress={()=>directAbort.current?.abort()}/>:null}</View>:null}
+ {!loading&&replaced?<Enter kind="up" style={st.card}><Text style={st.cardTitle}>Suas conversas estão em outro celular</Text><Text style={st.cardText}>Usar aqui desativa o outro celular. O histórico salvo só neste celular será apagado.</Text><PrimaryButton title="Usar neste celular" onPress={()=>{allowReset.current=true;setReplaced(false);setRetry(v=>v+1);}}/></Enter>:null}
  {!loading&&runtime&&!device&&!busy&&error?<Enter kind="up" style={st.card}><Text style={st.cardTitle}>Não deu para abrir a conversa</Text><Text style={st.cardText}>Confira a internet e tente de novo.</Text><PrimaryButton title="Tentar de novo" onPress={()=>{autoEnroll.current=false;setError('');void act(activate);}}/></Enter>:null}
  {waitingPeer?<Text style={st.system}>{name} ainda não abriu a nova versão do FERV. A mensagem pode ser enviada assim que abrir.</Text>:null}
  {runtime&&device&&connected&&!syncReady&&!error?<Text style={st.system}>Sincronizando…</Text>:null}
