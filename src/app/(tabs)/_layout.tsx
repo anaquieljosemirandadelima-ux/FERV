@@ -1,4 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { useRelations } from '@/components/SocialUI';
+import { acceptedContacts } from '@/lib/interactions';
+import { watchChatWake } from '@/lib/chatV3Wake';
 import { AppState } from 'react-native';
 import { warmChat } from '@/lib/chatV3Session';
 import { useRouter } from 'expo-router';
@@ -27,13 +30,22 @@ export default function TabsLayout() {
     return()=>{live=false;};
   },[uid,router]);
   // Conversas prontas desde a abertura do app: o contato já consegue mandar mensagem, e o que ficou na fila sai sozinho.
+  const rel=useRelations('requests',uid),convs=useRef<string[]>([]);
+  convs.current=acceptedContacts(uid,[...rel.sent,...rel.received]).map(r=>r.id);
+  const known=convs.current.join('|');
   useEffect(()=>{
     if(!uid)return;
-    const tick=()=>{if(AppState.currentState==='active')void warmChat(uid);};
+    let running=false,again=false;
+    const tick=()=>{
+      if(AppState.currentState!=='active')return;
+      if(running){again=true;return;}
+      running=true;void warmChat(uid,convs.current).finally(()=>{running=false;if(again){again=false;tick();}});
+    };
     tick();const timer=setInterval(tick,60000);
+    const wake=watchChatWake(uid,tick,()=>{});
     const sub=AppState.addEventListener('change',s=>{if(s==='active')tick();});
-    return()=>{clearInterval(timer);sub.remove();};
-  },[uid]);
+    return()=>{clearInterval(timer);wake();sub.remove();};
+  },[uid,known]);
   return (
     <DiscoveryProvider><Tabs
       screenOptions={{ headerShown: false, animation: 'shift' }}

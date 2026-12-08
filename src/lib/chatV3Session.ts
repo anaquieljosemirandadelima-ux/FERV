@@ -1,3 +1,4 @@
+import {peerFromId} from './chatIds';
 import {onAuthStateChanged} from 'firebase/auth';
 import {auth} from './firebase';
 import {openChatV3,type ChatV3Runtime} from './chatV3Runtime';
@@ -53,8 +54,13 @@ export function chatDevice(uid:string,interactive=true):Promise<Device>{
 }
 // Ao abrir o app: deixa este celular pronto para receber (publica a chave) e entrega mensagens que estavam na fila.
 // Silencioso: nunca abre login; celular substituído (revogado) continua esperando o toque em "Usar neste celular".
-export async function warmChat(uid:string){
- try{await chatDevice(uid,false);const rt=await chatRuntime(uid);await rt.flushPending();}catch{/* tenta de novo no próximo retorno ao app */}
+// Também recebe em segundo plano as conversas aceitas, para o contato ver os dois tiques sem você abrir a conversa.
+export async function warmChat(uid:string,conversations:string[]=[]){
+ try{
+  await chatDevice(uid,false);const rt=await chatRuntime(uid);
+  for(const id of conversations.slice(0,30)){const peer=peerFromId(id,uid);if(peer)await rt.receive(id,peer).catch(()=>{});}
+  await rt.flushPending();
+ }catch{/* tenta de novo no próximo retorno ao app */}
 }
 // Celular substituído: apaga só o banco local deste celular e assume a conta aqui. Exige toque explícito.
 export async function takeOverHere(uid:string){

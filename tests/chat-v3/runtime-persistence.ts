@@ -56,6 +56,10 @@ try{
  assert.equal(first.status,'sent',first.error);
  await b.receive(requestId,'alice');
  assert.equal((await b.history(requestId)).find(x=>x.id===first.id)?.text,first.text);
+ // Dois tiques: o celular do contato confirma a entrega de volta, cifrado.
+ await a.receive(requestId,'bob');
+ assert.equal((await a.history(requestId)).find(x=>x.id===first.id)?.status,'delivered');
+ assert.ok(!(await b.history(requestId)).some(x=>x.text===''));
  assert.ok(!JSON.stringify([...data]).includes(first.text));
  await close(a);await close(b);
  a=await party('alice','a');b=await party('bob','b');

@@ -12,7 +12,7 @@ const pinKey=(uid:string,id:string)=>'ferv.v3.pin.'+uid+'.'+id;
 const sameIdentity=(a:unknown,b:unknown)=>canonical(a as Json)===canonical(b as Json);
 const MAX_TEXT=2000,ROTATION=2*86400000;
 type Copy={targetDevice:string;ciphertext:Ciphertext;sent:boolean};
-export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'received';copies?:Copy[];targetDevices?:string[];error?:string;media?:MediaPointer};
+export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'delivered'|'received';copies?:Copy[];targetDevices?:string[];error?:string;media?:MediaPointer};
 type Resolve={deviceId:string|null;registered:boolean;revoked:boolean};
 type Incoming={senderUid:string;senderDevice:string;senderProtocolDevice:number;requestId:string;messageId:string;ciphertext:string;createdAt:number};
 export type Store=SignalProtocolLocalStore & {close():Promise<void>};
@@ -287,7 +287,7 @@ export class ChatV3Runtime{
   const client=this.requireClient();
   const {items}=await this.call<{items:{messageId:string}[]}>('listInbox',{requestId});
   // Device list is read after the inbox: every listed envelope came from a device registered before it was sent.
-  const devices=await this.peerDevicesInternal(peer,requestId);
+  const devices=await this.peerDevicesInternal(peer,requestId),got:string[]=[];
   for(const item of items){
    const prior=await this.get(requestId,peer,item.messageId);
    if(prior?.from===peer&&prior.requestId===requestId){await client.completeReceive(item.messageId);await this.call('ackEnvelope',{messageId:item.messageId});continue;}
@@ -301,13 +301,36 @@ export class ChatV3Runtime{
    const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:bytesToBase64(Uint8Array.from(e.ciphertext,c=>c.charCodeAt(0))),timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
    if(outcome.kind!=='processed')throw new Error('Mensagem não processada: '+outcome.kind+('reason' in outcome?' ('+outcome.reason+')':''));
    const payload=JSON.parse(outcome.plaintext);
+   // Confirmação de entrega (dois tiques): só marca mensagens minhas desta conversa enviadas para este contato.
+   if(payload.v===3&&Array.isArray(payload.receipt)&&payload.id===e.messageId&&payload.requestId===requestId&&payload.from===peer&&payload.to===this.uid&&payload.fromDevice===e.senderDevice&&payload.toDevice===this.actor){
+    for(const rid of payload.receipt.slice(0,200)){if(typeof rid!=='string'||!/^[a-f0-9]{32}$/.test(rid))continue;const own=await this.get(requestId,this.uid,rid);if(own&&own.to===peer&&own.status==='sent'){own.status='delivered';await this.save(own);}}
+    await client.completeReceive(outcome.messageId);await this.call('ackEnvelope',{messageId:e.messageId});continue;
+   }
    if(payload.v!==3||payload.id!==e.messageId||payload.requestId!==requestId||payload.from!==peer||payload.to!==this.uid||payload.fromDevice!==e.senderDevice||payload.toDevice!==this.actor||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>MAX_TEXT||(payload.media!==undefined&&(!validPointer(payload.media)||payload.media.owner!==peer)))throw new Error('Contexto autenticado inválido.');
    // SDK keeps decrypted receive work atomically with the ratchet until
    // completeReceive. History must persist before acknowledgement.
    await this.save({id:e.messageId,requestId,from:peer,to:this.uid,text:payload.text,createdAt:e.createdAt,status:'received',...(payload.media?{media:payload.media}:{})});
    if(payload.media?.albumId)await this.storage.setMetadata('ferv.v3.album.'+payload.media.albumId+'.'+payload.media.mediaId,JSON.stringify(payload.media));
    await client.completeReceive(outcome.messageId);await this.call('ackEnvelope',{messageId:e.messageId});
+   got.push(e.messageId);
   }
+  // Avisa o contato que as mensagens chegaram. Falha aqui nunca derruba o recebimento.
+  if(got.length)await this.sendReceipt(requestId,peer,got).catch(()=>{});
  });}
+ private async sendReceipt(requestId:string,peer:string,ids:string[]){
+  const client=this.requireClient(),devices=(await this.peerDevicesInternal(peer,requestId)).filter(d=>d.identity);
+  for(const remote of devices){
+   await this.trust(peer,remote);
+   const addr=address(remote.deviceId);
+   if(!await client.hasSession(addr)){
+    const {bundle}=await this.call<{bundle:PreKeyBundle}>('claimBundle',{targetUid:peer,targetDevice:remote.deviceId,requestId});
+    if(!sameIdentity(bundle.identity,remote.identity)||bundle.deviceId!==1)continue;
+    await client.establishSession(addr,bundle);
+   }
+   const id=hex(await this.env.random(16));
+   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id,requestId,from:this.uid,to:peer,fromDevice:this.actor,toDevice:remote.deviceId,text:'',receipt:ids}));
+   await this.call('sendEnvelope',{targetUid:peer,targetDevice:remote.deviceId,requestId,messageId:id,ciphertext});
+  }
+ }
  async close(){if(this.closed)return;this.closed=true;await this.queue.catch(()=>{});try{await this.client?.stop();}finally{await this.storage.close();}}
 }
