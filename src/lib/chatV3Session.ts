@@ -52,13 +52,19 @@ export function chatDevice(uid:string,interactive=true):Promise<Device>{
  device.catch(()=>{if(session.device===device)session.device=null;});
  return device;
 }
+// Conversa aberta na tela agora (a própria tela cuida dela).
+let openConversation:string|null=null;
+export function setOpenConversation(id:string|null){openConversation=id;}
 // Ao abrir o app: deixa este celular pronto para receber (publica a chave) e entrega mensagens que estavam na fila.
 // Silencioso: nunca abre login; celular substituído (revogado) continua esperando o toque em "Usar neste celular".
 // Também recebe em segundo plano as conversas aceitas, para o contato ver os dois tiques sem você abrir a conversa.
 export async function warmChat(uid:string,conversations:string[]=[]){
  try{
   await chatDevice(uid,false);const rt=await chatRuntime(uid);
-  for(const id of conversations.slice(0,30)){const peer=peerFromId(id,uid);if(peer)await rt.receive(id,peer).catch(()=>{});}
+  // A conversa aberta na tela já recebe sozinha; aqui só as outras recentes, sem furar a fila dela.
+  const others=conversations.filter(id=>id!==openConversation).slice(0,8);
+  if(others.length)await new Promise(r=>setTimeout(r,1500));
+  for(const id of others){const peer=peerFromId(id,uid);if(peer)await rt.receive(id,peer).catch(()=>{});}
   await rt.flushPending();
  }catch{/* tenta de novo no próximo retorno ao app */}
 }

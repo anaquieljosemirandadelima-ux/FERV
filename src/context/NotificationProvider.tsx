@@ -20,7 +20,7 @@ export function NotificationProvider({children}:{children:ReactNode}){
  useEffect(()=>{if(!uid)return;let live=true;
  const tick=()=>{if(AppState.currentState!=='active')return;void presenceEnabled(uid).then(on=>{if(live&&on&&profile?.visible)return updatePresence(uid,true);}).catch(()=>{});};
  const refresh=()=>{void pushEnabled(uid).then(on=>{if(live&&on)return refreshPush(uid);}).catch(()=>{});};
- tick();refresh();const timer=setInterval(tick,120000),stop=listenPushRefresh(uid,()=>{});
+ tick();refresh();const timer=setInterval(tick,60000),stop=listenPushRefresh(uid,()=>{});
  const sub=AppState.addEventListener('change',s=>{if(s==='active'){tick();refresh();}else void presenceEnabled(uid).then(on=>{if(on&&profile?.visible)return leavePresence(uid);}).catch(()=>{});});
  return()=>{live=false;clearInterval(timer);stop();sub.remove();};},[uid,profile?.visible]);
  const visible=blocks.loading||blocks.error?[]:activity.filter(a=>!blocks.ids.includes(a.other));

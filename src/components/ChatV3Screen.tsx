@@ -1,4 +1,5 @@
 import {TEXT_SCALE,useSettings} from '@/lib/settings';
+import type React from 'react';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {AppState,FlatList,Linking,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,type NativeScrollEvent,type NativeSyntheticEvent} from 'react-native';
 import {useRouter} from 'expo-router';
@@ -8,12 +9,14 @@ import {GhostButton,PrimaryButton,PressScale,Screen,Sheet} from '@/components/ui
 import {Icon,type IconName} from '@/components/Icon';
 import {Enter} from '@/components/Motion';
 import {type ChatV3Runtime,type LocalChatMessage} from '@/lib/chatV3Runtime';
-import {chatRuntime,chatDevice,takeOverHere,DeviceReplacedError} from '@/lib/chatV3Session';
+import {type Reply} from '@/lib/chatV3Core';
+import {chatRuntime,chatDevice,takeOverHere,DeviceReplacedError,setOpenConversation} from '@/lib/chatV3Session';
 import {sendDirect,receiveDirect} from '@/lib/p2pTransfer';
 import {type MediaPointer} from '@/lib/mediaCrypto';
 import {ChatCallPanel} from '@/components/ChatCallPanel';
 import {AttachPanel,RECENT_COUNT,type AttachAction} from '@/components/AttachPanel';
 import {VoiceButton} from '@/components/VoiceButton';
+import {SwipeReply} from '@/components/SwipeReply';
 import {pickMedia} from '@/lib/mediaPicker';
 import {photoAccess,recentPhotos,readRecent,type PhotoAccess,type Recent} from '@/lib/recentPhotos';
 import {watchAlbums,grantAlbum,type Album} from '@/lib/albums';
@@ -33,7 +36,9 @@ import {C,F,T} from '@/theme';
 type Link={signingPublicKey:string;expiresAt:number};
 type Remote={device:RemoteDevice;verified:boolean;code:string};
 // Mensagem digitada que ainda não foi gravada no histórico cifrado (aparece na hora, como no WhatsApp).
-type Outgoing={key:string;text:string;createdAt:number;failed?:string};
+type Outgoing={key:string;text:string;createdAt:number;failed?:string;reply?:Reply;media?:{mime:string}};
+// Arquivos ainda subindo (por chave da bolha), para poder tentar de novo sem escolher outra vez.
+const pendingFiles=new Map<string,PickedMedia>();
 type Row={kind:'msg';row:LocalChatMessage}|{kind:'out';out:Outgoing};
 const QUICK=['Oi! Tudo bem?','Bora se ver?','Onde você tá?'];
 const MAPS=/https:\/\/maps\.google\.com\/\?q=-?\d{1,2}\.\d+,-?\d{1,3}\.\d+/;
@@ -59,6 +64,9 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  const [photos,setPhotos]=useState<PhotoAccess>('undetermined'),[recents,setRecents]=useState<Recent[]>([]),[albumPick,setAlbumPick]=useState(false),[myAlbums,setMyAlbums]=useState<Album[]>([]),[askLocation,setAskLocation]=useState(false);
  // Promessa que resolve quando este aparelho e o contato estão prontos; quem envia espera por ela em vez de perder o toque.
  const readyRef=useRef<{promise:Promise<{rt:ChatV3Runtime;peer:string}>;resolve:(v:{rt:ChatV3Runtime;peer:string})=>void;reject:(e:unknown)=>void}|null>(null);
+ const devFresh=useRef(false);
+ const [replyTo,setReplyTo]=useState<Reply|null>(null),input=useRef<React.ComponentRef<typeof TextInput>>(null);
+ const startReply=(r:LocalChatMessage)=>{setReplyTo({id:r.id,from:r.from,text:(r.text||(r.media?'Arquivo':'')).slice(0,200)});setAttach(false);input.current?.focus();};
  const setDraft=useCallback((v:string)=>{setDraftState(v);if(v)drafts.set(id,v);else drafts.delete(id);},[id]);
  const putOutbox=useCallback((fn:(o:Outgoing[])=>Outgoing[])=>{setOutbox(o=>{const next=fn(o);if(next.length)outboxes.set(id,next);else outboxes.delete(id);return next;});},[id]);
  const showRows=useCallback((next:LocalChatMessage[])=>{shownRows.set(id,next);setRows(next);setHistoryReady(true);},[id]);
@@ -88,13 +96,15 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   const stop=watchRelationProfile(peer,p=>{if(!live)return;setBlocked(!p);if(p){setName(p.displayName);setPhoto(p.photoURL);rememberPerson(peer,{profile:p});}},()=>{if(live)setBlocked(true);},()=>{});
   return()=>{live=false;stop();};
  },[peer]);
+ useEffect(()=>{setOpenConversation(id);return()=>setOpenConversation(null);},[id]);
  useEffect(()=>{if(!uid||!id)return;return watchPreferences(uid,id,setPrefs,e=>setError(friendlyError(e)));},[uid,id]);
  useEffect(()=>{if(blocked){directAbort.current?.abort();setPreview(null);}const sub=AppState.addEventListener('change',s=>{if(s!=='active')directAbort.current?.abort();});return()=>sub.remove();},[blocked]);
  useEffect(()=>{setOnline(false);setSeen('');if(!peer)return;return watchSeen(peer,v=>{setOnline(v.online);setSeen(seenText(v));});},[peer]);
  async function update(rt:ChatV3Runtime,other:string){
   const g=validity.current;
   if(!maintained.current){await rt.maintain();maintained.current=true;}
-  const found=await rt.peerDevices(other,id);
+  // Ao abrir a conversa, busca os aparelhos do contato de novo; nas sincronizações seguintes usa o cache.
+  const found=await rt.peerDevices(other,id,!devFresh.current);devFresh.current=true;
   // Confiança automática no primeiro uso. verify() fixa a chave; se mudar depois, verified()/verify() lançam erro e o envio fica bloqueado.
   for(const d of found)if(d.identity&&!await rt.verified(other,d))await rt.verify(other,d);
   const next=await Promise.all(found.map(async d=>({device:d,verified:await rt.verified(other,d),code:d.identity?await rt.safetyCode(other,d,id):''})));
@@ -136,7 +146,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:undefined}:x));
   try{
    const {rt,peer:other}=await r.promise;
-   await rt.send(id,other,item.text);
+   await rt.send(id,other,item.text,item.reply);
    // Já está no histórico local (relógio); a entrega roda em segundo plano e a tela atualiza quando terminar.
    if(g===validity.current)showRows(await rt.history(id));
    putOutbox(o=>o.filter(x=>x.key!==item.key));
@@ -145,7 +155,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  }
  function send(text:string){
   const body=text.trim();if(!body)return;
-  const item:Outgoing={key:'out:'+Date.now()+':'+Math.random().toString(36).slice(2),text:body,createdAt:Date.now()};
+  const item:Outgoing={key:'out:'+Date.now()+':'+Math.random().toString(36).slice(2),text:body,createdAt:Date.now(),...(replyTo?{reply:replyTo}:{})};setReplyTo(null);
   putOutbox(o=>[...o,item]);setDraft('');
   requestAnimationFrame(()=>list.current?.scrollToOffset({offset:0,animated:true}));
   void deliver(item);
@@ -156,8 +166,21 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  useEffect(()=>{if(!albumPick||!uid)return;return watchAlbums(uid,setMyAlbums,e=>setError(friendlyError(e)));},[albumPick,uid]);
  function sendFile(file:PickedMedia|null){
   if(!file)return;setAttach(false);
-  void act(async()=>{const r=readyRef.current;if(!r)throw Error('Conversa indisponível.');setStatus('Enviando…');
-   try{const {rt,peer:other}=await r.promise;const row=await rt.sendMedia(id,other,file);showRows(await rt.history(id));if(row.error)throw Error(row.error);}finally{setStatus('');}});
+  // Igual ao texto: a bolha aparece na hora ("Enviando…") e vários arquivos podem subir ao mesmo tempo.
+  const item:Outgoing={key:'file:'+Date.now()+':'+Math.random().toString(36).slice(2),text:file.mime.startsWith('image/')?'Foto':file.mime.startsWith('audio/')?'Mensagem de voz':file.mime.startsWith('video/')?'Vídeo':file.name||'Arquivo',createdAt:Date.now(),media:{mime:file.mime}};
+  pendingFiles.set(item.key,file);putOutbox(o=>[...o,item]);
+  requestAnimationFrame(()=>list.current?.scrollToOffset({offset:0,animated:true}));
+  void uploadFile(item);
+ }
+ async function uploadFile(item:Outgoing){
+  const r=readyRef.current,g=validity.current,file=pendingFiles.get(item.key);if(!r||!file)return;
+  putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:undefined}:x));
+  try{
+   const {rt,peer:other}=await r.promise;const row=await rt.sendMedia(id,other,file);
+   if(g===validity.current)showRows(await rt.history(id));
+   pendingFiles.delete(item.key);putOutbox(o=>o.filter(x=>x.key!==item.key));
+   if(row.error&&g===validity.current)setSyncError(row.error);
+  }catch(e){putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:friendlyError(e)}:x));}
  }
  function onAttach(a:AttachAction){
   if(a==='camera'||a==='gallery')void pickMedia(a).then(sendFile).catch(e=>setError(friendlyError(e)));
@@ -202,14 +225,16 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   if(item.kind==='out'){const o=item.out;return <View>
    {showDay?<Text style={st.day}>{day}</Text>:null}
    <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,{justifyContent:'flex-end'}]}><View style={[st.bubble,st.mine]}>
-    <View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{o.text}</Text><View style={st.meta}><Text style={[st.time,{color:'#92400E'}]}>{hhmm(o.createdAt)}</Text><Icon name={o.failed?'info':'clock'} size={14} color={o.failed?C.danger:'#92400E'} stroke={2.2}/></View></View>
-    {o.failed?<Pressable onPress={()=>void deliver(o)} accessibilityRole="button"><Text style={st.retry}>Não enviada · {o.failed} · tocar para repetir</Text></Pressable>:null}
+    {o.reply?<View style={[st.quote,st.quoteMine]}><Text style={st.quoteName} numberOfLines={1}>{o.reply.from===uid?'Você':name||'Contato'}</Text><Text style={st.quoteText} numberOfLines={2}>{o.reply.text}</Text></View>:null}
+    <View style={st.textRow}>{o.media?<View style={{flexDirection:'row',alignItems:'center',gap:8}}><Icon name={o.media.mime.startsWith('image/')?'img':o.media.mime.startsWith('audio/')?'mic':o.media.mime.startsWith('video/')?'video':'file'} size={18}/><Text style={st.text}>{o.text}</Text>{o.failed?null:<Text style={st.waiting}>Enviando…</Text>}</View>:<Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{o.text}</Text>}<View style={st.meta}><Text style={[st.time,{color:'#92400E'}]}>{hhmm(o.createdAt)}</Text><Icon name={o.failed?'info':'clock'} size={14} color={o.failed?C.danger:'#92400E'} stroke={2.2}/></View></View>
+    {o.failed?<Pressable onPress={()=>void (o.media?uploadFile(o):deliver(o))} accessibilityRole="button"><Text style={st.retry}>Não enviada · {o.failed} · tocar para repetir</Text></Pressable>:null}
    </View></Enter></View>;}
   const row=item.row,mine=row.from===uid;
   return <View>
   {showDay?<Text style={st.day}>{day}</Text>:null}
   <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,mine?{justifyContent:'flex-end'}:null]}>
-  <View style={[st.bubble,mine?st.mine:st.theirs]}>
+  <SwipeReply onReply={()=>startReply(row)}><View style={[st.bubble,mine?st.mine:st.theirs]}>
+   {row.reply?<View style={[st.quote,mine?st.quoteMine:null]}><Text style={st.quoteName} numberOfLines={1}>{row.reply.from===uid?'Você':name||'Contato'}</Text><Text style={st.quoteText} numberOfLines={2}>{row.reply.text}</Text></View>:null}
    {row.media?<View style={{gap:8}}><View style={st.fileRow}><View style={st.fileIcon}><Icon name={row.media.mime.startsWith('image/')?'img':row.media.mime.startsWith('audio/')?'mic':row.media.mime.startsWith('video/')?'video':'file'} size={20}/></View><View style={{flex:1}}><Text style={st.fileName} numberOfLines={1}>{row.media.name||'Arquivo'}</Text><Text style={st.fileMeta}>{Math.ceil(row.media.bytes/1024)} KB{row.media.transport==='p2p'?' · direto':''}</Text></View></View>
     <View style={st.fileActions}><SmallBtn label="Abrir" onPress={()=>void act(async()=>{const bytes=await runtime!.downloadMedia(row.media!);setPreview({data:bytes,name:row.media!.name,mime:row.media!.mime});})}/>
     {row.media.transport==='p2p'?<><SmallBtn label={mine?'Transmitir':'Receber'} onPress={()=>setDirectConfirm(row.media!.mediaId)}/><SmallBtn label="Apagar cópia" onPress={()=>void act(async()=>{await runtime!.removeDirectLocal(row.media!);setStatus('Cópia local apagada.');})}/></>:null}
@@ -218,7 +243,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
    {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} selectable onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':row.status==='delivered'?'checks':'check'} size={row.status==='delivered'?16:14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
    {row.status==='pending'&&row.waiting&&!row.error?<Text style={st.waiting}>Vai ser entregue quando {name||'o contato'} abrir o FERV</Text>:null}
    {row.status==='pending'&&row.error?<Pressable onPress={()=>void act(async()=>{await runtime!.retry(id,row.id);showRows(await runtime!.history(id));},false)} accessibilityRole="button"><Text style={st.waiting}>Tentando de novo… · tocar para enviar agora</Text></Pressable>:null}
-  </View></Enter></View>;
+  </View></SwipeReply></Enter></View>;
  }
  const empty=historyReady&&!data.length&&!blocked;
  return <Screen edges={['top','bottom']}>
@@ -249,12 +274,13 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
    ListFooterComponent={!historyReady&&!fatal?<Text style={st.system}>Carregando mensagens…</Text>:undefined}/>}
  {farFromEnd?<PressScale onPress={()=>list.current?.scrollToOffset({offset:0,animated:true})} label="Ir para o fim" style={st.toEnd}><View style={{transform:[{rotate:'-90deg'}]}}><Icon name="back" size={20} stroke={2.4}/></View></PressScale>:null}
  {canWrite?<View style={st.composerWrap}>
+  {replyTo?<Enter kind="up" duration={160} style={st.replyBar}><View style={{flex:1}}><Text style={st.quoteName} numberOfLines={1}>Respondendo {replyTo.from===uid?'a você':name||'contato'}</Text><Text style={st.quoteText} numberOfLines={1}>{replyTo.text}</Text></View><PressScale onPress={()=>setReplyTo(null)} label="Cancelar resposta" style={st.replyX}><Icon name="x" size={16} stroke={2.4}/></PressScale></Enter>:null}
   {empty&&!draft?<ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={st.quick}>{QUICK.map((q,i)=><Enter key={q} kind="up" delay={i*40}><PressScale onPress={()=>send(q)} label={q} style={st.quickChip}><Text style={st.quickText}>{q}</Text></PressScale></Enter>)}</ScrollView>:null}
   <View style={st.composer}>
    <PressScale onPress={()=>setAttach(v=>!v)} label={attach?'Fechar anexos':'Anexar'} style={st.icon}><Icon name={attach?'x':'plus'} size={26} stroke={2.2}/></PressScale>
-   <View style={st.inputBox}><Icon name="smile" size={22} color={C.text2}/><TextInput value={draft} onChangeText={setDraft} maxLength={2000} multiline placeholder="Mensagem" placeholderTextColor={C.muted} style={st.input} onFocus={()=>setAttach(false)} accessibilityLabel="Mensagem"/></View>
+   <View style={st.inputBox}><Icon name="smile" size={22} color={C.text2}/><TextInput ref={input} value={draft} onChangeText={setDraft} maxLength={2000} multiline placeholder="Mensagem" placeholderTextColor={C.muted} style={st.input} onFocus={()=>setAttach(false)} accessibilityLabel="Mensagem"/></View>
    {draft.trim()?<Enter kind="pop"><PressScale onPress={()=>send(draft)} label="Enviar" style={st.sendBtn}><Icon name="send" size={22} stroke={2.2}/></PressScale></Enter>
-   :<VoiceButton disabled={busy} onError={setError} onSend={async f=>{sendFile(f);}}/>}
+   :<VoiceButton disabled={false} onError={setError} onSend={async f=>{sendFile(f);}}/>}
   </View>
   {attach?<AttachPanel recents={recents} photosPermission={photos} onAction={onAttach} onPickRecent={rid=>void readRecent(rid).then(sendFile).catch(e=>setError(friendlyError(e)))} onAskPhotos={()=>{if(photos==='denied')void Linking.openSettings();else void loadRecents(true);}} onClose={()=>setAttach(false)}/>:null}
  </View>:null}
@@ -305,6 +331,12 @@ const st=StyleSheet.create({
  card:{gap:10,padding:16,borderRadius:20,borderWidth:1,borderColor:C.line,backgroundColor:'#FEFCE8'},
  cardTitle:{fontFamily:F.heavy,fontSize:17,color:C.ink},cardText:{fontFamily:F.regular,fontSize:14,lineHeight:20,color:C.text2},
  line:{flexDirection:'row'},
+ quote:{borderLeftWidth:3,borderLeftColor:C.yellow,backgroundColor:'rgba(0,0,0,.05)',borderRadius:8,paddingHorizontal:8,paddingVertical:5,gap:1},
+ quoteMine:{borderLeftColor:'#92400E',backgroundColor:'rgba(146,64,14,.08)'},
+ quoteName:{fontFamily:F.bold,fontSize:12,color:'#92400E'},
+ quoteText:{fontFamily:F.regular,fontSize:13,color:C.text2},
+ replyBar:{flexDirection:'row',alignItems:'center',gap:10,marginHorizontal:12,marginBottom:6,paddingLeft:10,paddingRight:6,paddingVertical:6,borderLeftWidth:3,borderLeftColor:C.yellow,backgroundColor:C.field,borderRadius:12},
+ replyX:{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center'},
  bubble:{maxWidth:'80%',minWidth:90,paddingHorizontal:12,paddingVertical:8,gap:4},
  mine:{backgroundColor:'#FDE68A',borderRadius:18,borderTopRightRadius:6},
  theirs:{backgroundColor:C.field,borderRadius:18,borderTopLeftRadius:6},

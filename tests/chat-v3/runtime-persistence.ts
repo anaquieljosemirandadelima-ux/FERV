@@ -57,6 +57,10 @@ try{
  assert.equal(first.status,'sent',first.error);
  await b.receive(requestId,'alice');
  assert.equal((await b.history(requestId)).find(x=>x.id===first.id)?.text,first.text);
+ // Responder a uma mensagem: a citação chega cifrada junto.
+ const answer=await b.send(requestId,'alice','Respondendo',{id:first.id,from:'alice',text:first.text});await b.settled();
+ await a.receive(requestId,'bob');
+ assert.deepEqual((await a.history(requestId)).find(x=>x.id===answer.id)?.reply,{id:first.id,from:'alice',text:first.text});
  // Dois tiques: o celular do contato confirma a entrega de volta, cifrado.
  await a.receive(requestId,'bob');
  assert.equal((await a.history(requestId)).find(x=>x.id===first.id)?.status,'delivered');
@@ -104,7 +108,7 @@ try{
  const resolve=await linked.resolve();assert.equal(resolve.deviceId,null);assert.equal(resolve.registered,true);
  await linked.requestLink();await b.approveLink(linked.publicKey);await linked.resolve();await linked.maintain();
  const linkedId=linked.deviceId;assert.ok(linkedId);
- const linkedRemote=(await a.peerDevices('bob',requestId)).find(d=>d.deviceId===linkedId)!;
+ const linkedRemote=(await a.peerDevices('bob',requestId,true)).find(d=>d.deviceId===linkedId)!;
  await a.verify('bob',linkedRemote);await linked.verify('alice',ad);
  const fanout=await sendDone(a,requestId,'bob','Entrega por aparelho');assert.equal(fanout.status,'sent',fanout.error);
  await linked.receive(requestId,'alice');await b.receive(requestId,'alice');

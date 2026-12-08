@@ -6,13 +6,17 @@ import {callProofText,verifyCallProof,type CallContext,type CallState,type CallM
 import {MEDIA_CHUNK,MEDIA_MAX,sealMedia,openMedia,mediaDigest,encode64,decode64,cleanName,mediaMime,validPointer,type MediaPointer} from './mediaCrypto';
 import {bytesToBase64} from '@open-e2ee/signal-protocol-sdk/encoding';
 const address=(id:string)=>ProtocolAddress.create('ferv-'+id,1);
+async function parallel(n:number,width:number,fn:(i:number)=>Promise<unknown>){let next=0;await Promise.all(Array.from({length:Math.min(width,n)},async()=>{while(next<n){const i=next++;await fn(i);}}));}
 const prefix=(requestId:string)=>'ferv.v3.message.'+encodeURIComponent(requestId)+'.';
 const key=(requestId:string,from:string,id:string)=>prefix(requestId)+from+'.'+id;
 const pinKey=(uid:string,id:string)=>'ferv.v3.pin.'+uid+'.'+id;
 const sameIdentity=(a:unknown,b:unknown)=>canonical(a as Json)===canonical(b as Json);
 const MAX_TEXT=2000,ROTATION=2*86400000;
 type Copy={targetDevice:string;ciphertext:Ciphertext;sent:boolean};
-export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'delivered'|'received';copies?:Copy[];targetDevices?:string[];error?:string;waiting?:boolean;media?:MediaPointer};
+export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'delivered'|'received';copies?:Copy[];targetDevices?:string[];error?:string;waiting?:boolean;media?:MediaPointer;reply?:Reply};
+// Resposta a uma mensagem (como no WhatsApp): guarda id, autor e um trecho do texto.
+export type Reply={id:string;from:string;text:string};
+export function validReply(x:unknown):Reply|undefined{const r=x as Reply;return r&&typeof r==='object'&&typeof r.id==='string'&&/^[a-f0-9]{32}$/.test(r.id)&&typeof r.from==='string'&&r.from.length<=128&&typeof r.text==='string'&&r.text.length<=200?{id:r.id,from:r.from,text:r.text}:undefined;}
 type Resolve={deviceId:string|null;registered:boolean;revoked:boolean};
 type Incoming={senderUid:string;senderDevice:string;senderProtocolDevice:number;requestId:string;messageId:string;ciphertext:string;createdAt:number};
 export type Store=SignalProtocolLocalStore & {close():Promise<void>};
@@ -25,6 +29,10 @@ export class ChatV3Runtime{
  private actor:string|null=null;
  private queue:Promise<unknown>=Promise.resolve();
  private closed=false;
+ // Aparelhos do contato em cache por alguns minutos: corta idas ao servidor em cada envio/recebimento.
+ private devCache=new Map<string,{at:number;devices:RemoteDevice[]}>();
+ // Mensagens que acabaram de ser escritas e ainda estão na fila de gravação: aparecem no histórico na hora.
+ private fresh=new Map<string,LocalChatMessage>();
  constructor(private readonly uid:string,private readonly storage:Store,private readonly transport:Transport,private readonly env:RuntimeEnvironment){}
  get publicKey(){return this.transport.publicKey;}
  get deviceId(){return this.actor;}
@@ -63,8 +71,16 @@ export class ChatV3Runtime{
  approveLink(signingPublicKey:string){return this.exclusive(()=>this.call('approveLink',{signingPublicKey}));}
  listOwnDevices(){return this.exclusive(()=>this.call<{devices:RemoteDevice[]}>('listOwnDevices',{}));}
  revoke(target:string){return this.exclusive(()=>this.call('revoke',{target}));}
- peerDevices(peer:string,requestId:string){return this.exclusive(()=>this.peerDevicesInternal(peer,requestId));}
- private async peerDevicesInternal(peer:string,requestId:string){return (await this.call<{devices:RemoteDevice[]}>('listPeerDevices',{targetUid:peer,requestId})).devices;}
+ peerDevices(peer:string,requestId:string,force=false){return this.exclusive(()=>this.peerDevicesInternal(peer,requestId,force));}
+ private async peerDevicesInternal(peer:string,requestId:string,force=false){
+  const k=peer+'|'+requestId,hit=this.devCache.get(k);
+  if(!force&&hit&&Date.now()-hit.at<300000)return hit.devices;
+  const devices=(await this.call<{devices:RemoteDevice[]}>('listPeerDevices',{targetUid:peer,requestId})).devices;
+  // Contato sem aparelho pronto: não guarda, para perceber logo quando ele abrir o app.
+  if(devices.some(d=>d.identity))this.devCache.set(k,{at:Date.now(),devices});else this.devCache.delete(k);
+  return devices;
+ }
+ private forget(peer:string,requestId:string){this.devCache.delete(peer+'|'+requestId);}
  async safetyCode(peer:string,remote:RemoteDevice,requestId:string){
   if(!remote.identity||!this.actor)throw new Error('Chave do contato indisponível.');
   const own=await this.storage.getIdentityKey();if(!own)throw new Error('Chave local indisponível.');
@@ -140,15 +156,16 @@ export class ChatV3Runtime{
    for(const name of names){const raw=await this.storage.getMetadata(name);if(raw){const row=JSON.parse(raw) as LocalChatMessage;if(row.requestId===requestId)result.push(row);}}
    if(names.length<100)break;after=names[names.length-1];
   }
+  for(const f of this.fresh.values())if(f.requestId===requestId&&!result.some(r=>r.id===f.id))result.push({...f});
   return result.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
  })();}
  // Igual WhatsApp: a mensagem entra no histórico na hora (só gravação local) e a entrega segue em segundo plano, na fila.
- async send(requestId:string,peer:string,text:string){
+ async send(requestId:string,peer:string,text:string,reply?:Reply){
   if(this.closed)throw new Error('Chat fechado.');
   const body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
-  const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:[]};
-  await this.save(row);
-  void this.exclusive(()=>this.resend(row)).catch(()=>{});
+  const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:[],...(reply?{reply}:{})};
+  this.fresh.set(id,{...row});
+  void this.exclusive(async()=>{try{await this.save(row);}finally{this.fresh.delete(id);}return this.resend(row);}).catch(()=>{});
   return row;
  }
  // Resolve quando tudo que já está na fila de rede terminou.
@@ -168,7 +185,7 @@ export class ChatV3Runtime{
   return row;
  }
  // Reenvia uma mensagem pendente para os aparelhos ativos do contato agora. Sem aparelho pronto, continua na fila sem erro.
- private async resend(row:LocalChatMessage){
+ private async resend(row:LocalChatMessage,again=false):Promise<LocalChatMessage>{
   try{
    const devices=(await this.peerDevicesInternal(row.to,row.requestId)).filter(d=>d.identity);
    if(!devices.length){delete row.error;row.waiting=true;await this.save(row);return row;}
@@ -178,7 +195,12 @@ export class ChatV3Runtime{
    // Aparelhos do contato mudaram desde que a mensagem foi escrita: cifra de novo só para os atuais.
    row.copies=(row.copies??[]).filter(c=>ids.includes(c.targetDevice));row.targetDevices=ids;
    await this.prepareCopies(row,devices,this.requireClient());await this.deliver(row);
-  }catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
+  }catch(e){
+   this.forget(row.to,row.requestId);
+   // Lista de aparelhos em cache pode estar velha (contato trocou de celular): tenta já de novo com a lista do servidor.
+   if(!again)return this.resend(row,true);
+   row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);
+  }
   return row;
  }
  // Entrega todas as mensagens pendentes desta conversa (ou de todas, sem requestId).
@@ -198,17 +220,21 @@ export class ChatV3Runtime{
   const data=sealMedia(file.data,secret,nonce);
   const media:MediaPointer={v:1,owner:this.uid,mediaId,name:cleanName(file.name),mime:mediaMime(file.mime),bytes:file.data.length,key:hex(secret),digest:mediaDigest(data),albumId};secret.fill(0);
   await this.call('mediaBegin',{mediaId,requestId,targetUid:peer,targetDevices:devices.map(d=>d.deviceId),bytes:data.length,digest:media.digest,albumId});
-  try{for(let i=0;i<Math.ceil(data.length/MEDIA_CHUNK);i++)await this.call('mediaPut',{mediaId,index:i,chunk:encode64(data.slice(i*MEDIA_CHUNK,(i+1)*MEDIA_CHUNK))});await this.call('mediaCommit',{mediaId});}
+  // Pedaços sobem 4 de cada vez (o servidor aceita em qualquer ordem).
+  try{await parallel(Math.ceil(data.length/MEDIA_CHUNK),4,i=>this.call('mediaPut',{mediaId,index:i,chunk:encode64(data.slice(i*MEDIA_CHUNK,(i+1)*MEDIA_CHUNK))}));await this.call('mediaCommit',{mediaId});}
   catch(e){await this.call('mediaRemove',{mediaId}).catch(()=>{});throw e;}
   return media;
  }
- sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){return this.exclusive(async()=>{
-  const devices=(await this.peerDevicesInternal(peer,requestId)).filter(d=>d.identity);
-  if(!devices.length)throw new Error('O contato ainda não abriu o FERV atualizado. Fotos e arquivos podem ser enviados depois que ele abrir; mensagens de texto já ficam na fila.');
-  for(const d of devices)await this.trust(peer,d);
+ // Envio de arquivo: o upload roda fora da fila, então mensagens de texto continuam saindo enquanto ele sobe.
+ async sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){
+  const devices=await this.exclusive(async()=>{
+   const d=(await this.peerDevicesInternal(peer,requestId)).filter(x=>x.identity);
+   if(!d.length)throw new Error('O contato ainda não abriu o FERV atualizado. Fotos e arquivos podem ser enviados depois que ele abrir; mensagens de texto já ficam na fila.');
+   for(const x of d)await this.trust(peer,x);return d;
+  });
   const media=await this.uploadMedia(requestId,peer,devices,file,albumId);
-  return this.sendInternal(requestId,peer,media.name,media);
- });}
+  return this.exclusive(()=>this.sendInternal(requestId,peer,media.name,media));
+ }
  albumUpload(albumId:string,file:{data:Uint8Array;name:string;mime:string}){return this.exclusive(async()=>{
   const m=await this.uploadMedia(null,null,[],file,albumId);
   await this.storage.setMetadata('ferv.v3.album.'+albumId+'.'+m.mediaId,JSON.stringify(m));return m;
@@ -256,14 +282,15 @@ export class ChatV3Runtime{
  p2pRead(media:MediaPointer){return this.exclusive(()=>this.call<{offer:string;answer:string|null;expiresAt:number;requestId:string;sourceDevice:string;targetDevice:string}>('p2pRead',{owner:media.owner,mediaId:media.mediaId}));}
  p2pAnswer(media:MediaPointer,answer:string){return this.exclusive(()=>this.call('p2pAnswer',{owner:media.owner,mediaId:media.mediaId,answer}));}
  p2pClose(media:MediaPointer){return this.exclusive(()=>this.call('p2pClose',{owner:media.owner,mediaId:media.mediaId}));}
- downloadMedia(media:MediaPointer){return this.exclusive(async()=>{
-  if(media.transport==='p2p')return openMedia(await this.directDataInternal(media),media);
+ downloadMedia(media:MediaPointer){
+  if(media.transport==='p2p')return this.exclusive(async()=>openMedia(await this.directDataInternal(media),media));
+  return (async()=>{
   if(!validPointer(media))throw new Error('Arquivo inválido.');
   const info=await this.call<{bytes:number;chunks:number;digest:string}>('mediaInfo',{owner:media.owner,mediaId:media.mediaId});
   if(info.bytes!==media.bytes+40||info.digest!==media.digest||info.chunks!==Math.ceil(info.bytes/MEDIA_CHUNK))throw new Error('Arquivo incompleto.');
-  const data=new Uint8Array(info.bytes);for(let i=0;i<info.chunks;i++){const r=await this.call<{chunk:string}>('mediaGet',{owner:media.owner,mediaId:media.mediaId,index:i});const b=decode64(r.chunk);if(b.length!==Math.min(MEDIA_CHUNK,info.bytes-i*MEDIA_CHUNK))throw new Error('Arquivo incompleto.');data.set(b,i*MEDIA_CHUNK);}
+  const data=new Uint8Array(info.bytes);await parallel(info.chunks,6,async i=>{const r=await this.call<{chunk:string}>('mediaGet',{owner:media.owner,mediaId:media.mediaId,index:i});const b=decode64(r.chunk);if(b.length!==Math.min(MEDIA_CHUNK,info.bytes-i*MEDIA_CHUNK))throw new Error('Arquivo incompleto.');data.set(b,i*MEDIA_CHUNK);});
   if(mediaDigest(data)!==media.digest)throw new Error('Arquivo adulterado.');return openMedia(data,media);
- });}
+ })();}
  removeMedia(media:MediaPointer){return this.exclusive(async()=>{if(media.owner!==this.uid)throw new Error('Arquivo não pertence a esta conta.');if(media.transport==='p2p')throw new Error('Cópia direta já recebida não pode ser removida remotamente.');await this.call('mediaRemove',{mediaId:media.mediaId});if(media.albumId)await this.storage.deleteMetadata('ferv.v3.album.'+media.albumId+'.'+media.mediaId);});}
  private async prepareCopies(row:LocalChatMessage,devices:RemoteDevice[],client:Client){
   if(!row.targetDevices||devices.length!==row.targetDevices.length||devices.some(d=>!row.targetDevices!.includes(d.deviceId)))throw new Error('Aparelhos mudaram. Confira os códigos antes de enviar uma nova mensagem.');
@@ -276,7 +303,7 @@ export class ChatV3Runtime{
     if(!sameIdentity(bundle.identity,remote.identity)||bundle.deviceId!==1)throw new Error('Identidade do bundle não confere.');
     await client.establishSession(addr,bundle);
    }
-   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id:row.id,requestId:row.requestId,from:this.uid,to:row.to,fromDevice:this.actor,toDevice:remote.deviceId,text:row.text,...(row.media?{media:row.media}:{})}));
+   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id:row.id,requestId:row.requestId,from:this.uid,to:row.to,fromDevice:this.actor,toDevice:remote.deviceId,text:row.text,...(row.media?{media:row.media}:{}),...(row.reply?{reply:row.reply}:{})}));
    row.copies!.push({targetDevice:remote.deviceId,ciphertext,sent:false});await this.save(row);
   }
  }
@@ -300,15 +327,23 @@ export class ChatV3Runtime{
   const client=this.requireClient();
   const {items}=await this.call<{items:{messageId:string}[]}>('listInbox',{requestId});
   // Device list is read after the inbox: every listed envelope came from a device registered before it was sent.
-  const devices=await this.peerDevicesInternal(peer,requestId),got:string[]=[];
-  for(const item of items){
+  let devices=await this.peerDevicesInternal(peer,requestId);const got:string[]=[];
+  // Rede em paralelo: busca todos os envelopes de uma vez; a decifragem continua em ordem; confirmações saem juntas no fim.
+  const acks:Promise<unknown>[]=[],ack=(messageId:string)=>{acks.push(this.call('ackEnvelope',{messageId}).catch(()=>{}));};
+  const fetched=await Promise.all(items.map(async item=>{
    const prior=await this.get(requestId,peer,item.messageId);
-   if(prior?.from===peer&&prior.requestId===requestId){await client.completeReceive(item.messageId);await this.call('ackEnvelope',{messageId:item.messageId});continue;}
-   const e=await this.call<Incoming>('readEnvelope',{messageId:item.messageId});
+   if(prior?.from===peer&&prior.requestId===requestId)return {item,e:null as Incoming|null};
+   return {item,e:await this.call<Incoming>('readEnvelope',{messageId:item.messageId})};
+  }));
+  for(const {item,e:read} of fetched){
+
+   if(!read){await client.completeReceive(item.messageId);ack(item.messageId);continue;}
+   const e=read;
    if(e.senderUid!==peer||e.requestId!==requestId||e.senderProtocolDevice!==1)throw new Error('Origem da mensagem inválida.');
-   const remote=devices.find(d=>d.deviceId===e.senderDevice);
+   let remote=devices.find(d=>d.deviceId===e.senderDevice);
+   if(!remote){devices=await this.peerDevicesInternal(peer,requestId,true);remote=devices.find(d=>d.deviceId===e.senderDevice);}
    // Revoked device: the envelope can never be processed. Drop it so it does not block the 100-item window or the inbox quota.
-   if(!remote){await this.call('ackEnvelope',{messageId:e.messageId});continue;}
+   if(!remote){ack(e.messageId);continue;}
    if(remote.identity)await this.trust(peer,remote);
    if(!await this.verified(peer,remote))continue;
    const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:bytesToBase64(Uint8Array.from(e.ciphertext,c=>c.charCodeAt(0))),timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
@@ -317,18 +352,19 @@ export class ChatV3Runtime{
    // Confirmação de entrega (dois tiques): só marca mensagens minhas desta conversa enviadas para este contato.
    if(payload.v===3&&Array.isArray(payload.receipt)&&payload.id===e.messageId&&payload.requestId===requestId&&payload.from===peer&&payload.to===this.uid&&payload.fromDevice===e.senderDevice&&payload.toDevice===this.actor){
     for(const rid of payload.receipt.slice(0,200)){if(typeof rid!=='string'||!/^[a-f0-9]{32}$/.test(rid))continue;const own=await this.get(requestId,this.uid,rid);if(own&&own.to===peer&&own.status==='sent'){own.status='delivered';await this.save(own);}}
-    await client.completeReceive(outcome.messageId);await this.call('ackEnvelope',{messageId:e.messageId});continue;
+    await client.completeReceive(outcome.messageId);ack(e.messageId);continue;
    }
    if(payload.v!==3||payload.id!==e.messageId||payload.requestId!==requestId||payload.from!==peer||payload.to!==this.uid||payload.fromDevice!==e.senderDevice||payload.toDevice!==this.actor||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>MAX_TEXT||(payload.media!==undefined&&(!validPointer(payload.media)||payload.media.owner!==peer)))throw new Error('Contexto autenticado inválido.');
    // SDK keeps decrypted receive work atomically with the ratchet until
    // completeReceive. History must persist before acknowledgement.
-   await this.save({id:e.messageId,requestId,from:peer,to:this.uid,text:payload.text,createdAt:e.createdAt,status:'received',...(payload.media?{media:payload.media}:{})});
+   const reply=validReply(payload.reply);
+   await this.save({id:e.messageId,requestId,from:peer,to:this.uid,text:payload.text,createdAt:e.createdAt,status:'received',...(payload.media?{media:payload.media}:{}),...(reply?{reply}:{})});
    if(payload.media?.albumId)await this.storage.setMetadata('ferv.v3.album.'+payload.media.albumId+'.'+payload.media.mediaId,JSON.stringify(payload.media));
-   await client.completeReceive(outcome.messageId);await this.call('ackEnvelope',{messageId:e.messageId});
+   await client.completeReceive(outcome.messageId);ack(e.messageId);
    got.push(e.messageId);
   }
   // Avisa o contato que as mensagens chegaram. Falha aqui nunca derruba o recebimento.
-  if(got.length)await this.sendReceipt(requestId,peer,got).catch(()=>{});
+  await Promise.all([...acks,got.length?this.sendReceipt(requestId,peer,got).catch(()=>{}):null]);
  });}
  private async sendReceipt(requestId:string,peer:string,ids:string[]){
   const client=this.requireClient(),devices=(await this.peerDevicesInternal(peer,requestId)).filter(d=>d.identity);
