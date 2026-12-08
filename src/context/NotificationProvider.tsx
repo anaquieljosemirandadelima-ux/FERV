@@ -4,7 +4,7 @@ import {AppState} from 'react-native';
 import {useAuth} from './AuthProvider';
 import {usePrivateList,useRelations} from '@/components/SocialUI';
 import {interactionEvents} from '@/lib/interactions';
-import {markRead,watchReadEvents,watchReadThrough,markAllRead,presenceEnabled,updatePresence,watchActivity,type Activity} from '@/lib/notificationState';
+import {markRead,watchReadEvents,watchReadThrough,markAllRead,presenceEnabled,updatePresence,leavePresence,watchActivity,type Activity} from '@/lib/notificationState';
 import {pushEnabled,refreshPush,listenPushRefresh,listenNotificationTap} from '@/lib/pushNative';
 type Ctx={unread:number;events:Activity[];loading:boolean;error:string|null;isRead:(event:Activity)=>boolean;mark:(keys:string[])=>Promise<void>;markAll:()=>Promise<void>;retry:()=>void};
 const Context=createContext<Ctx>({unread:0,events:[],loading:true,error:null,isRead:()=>false,mark:async()=>{},markAll:async()=>{},retry:()=>{}});
@@ -21,7 +21,7 @@ export function NotificationProvider({children}:{children:ReactNode}){
  const tick=()=>{if(AppState.currentState!=='active')return;void presenceEnabled(uid).then(on=>{if(live&&on&&profile?.visible)return updatePresence(uid,true);}).catch(()=>{});};
  const refresh=()=>{void pushEnabled(uid).then(on=>{if(live&&on)return refreshPush(uid);}).catch(()=>{});};
  tick();refresh();const timer=setInterval(tick,120000),stop=listenPushRefresh(uid,()=>{});
- const sub=AppState.addEventListener('change',s=>{if(s==='active'){tick();refresh();}else void updatePresence(uid,false).catch(()=>{});});
+ const sub=AppState.addEventListener('change',s=>{if(s==='active'){tick();refresh();}else void presenceEnabled(uid).then(on=>{if(on&&profile?.visible)return leavePresence(uid);}).catch(()=>{});});
  return()=>{live=false;clearInterval(timer);stop();sub.remove();};},[uid,profile?.visible]);
  const visible=blocks.loading||blocks.error?[]:activity.filter(a=>!blocks.ids.includes(a.other));
  const rows:Activity[]=blocks.loading||blocks.error?[]:[...new Map([...interactionEvents(uid,likes.received,requests.received,requests.sent,blocks.ids),...visible].map(x=>[x.key,x])).values()].sort((a,b)=>b.time-a.time);

@@ -1,3 +1,5 @@
+import {resetV3Store} from '@/lib/chatV3Store';
+import {signInWithGoogle} from '@/lib/googleSignIn';
 import {TEXT_SCALE,useSettings} from '@/lib/settings';
 import {useEffect,useRef,useState,type ComponentRef} from 'react';
 import {AppState,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View} from 'react-native';
@@ -14,7 +16,7 @@ import {ChatCallPanel} from '@/components/ChatCallPanel';
 import {ChatMediaActions} from '@/components/ChatMediaActions';
 import {MediaPreview,type PreviewData} from '@/components/MediaPreview';
 import {type PickedMedia} from '@/lib/mediaPicker';
-import {watchPresence} from '@/lib/notificationState';
+import {seenText,watchSeen} from '@/lib/notificationState';
 import {watchChatWake} from '@/lib/chatV3Wake';
 import {type RemoteDevice} from '@/lib/chatV3Transport';
 import {type CallMode} from '@/lib/callProtocol';
@@ -34,7 +36,7 @@ const hhmm=(t:number)=>new Date(t).toLocaleTimeString('pt-BR',{hour:'2-digit',mi
 // automaticamente na primeira vez (como no WhatsApp). Se a chave mudar depois, o envio trava e a pessoa é avisada.
 export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  const uid=useAuth().user?.uid??'',router=useRouter(),scale=TEXT_SCALE[useSettings().textSize];
- const [runtime,setRuntime]=useState<ChatV3Runtime|null>(null),[peer,setPeer]=useState(''),[name,setName]=useState('Conversa'),[photo,setPhoto]=useState<string|null>(null),[online,setOnline]=useState(false),[registered,setRegistered]=useState(false),[device,setDevice]=useState<string|null>(null);
+ const [runtime,setRuntime]=useState<ChatV3Runtime|null>(null),[peer,setPeer]=useState(''),[name,setName]=useState('Conversa'),[photo,setPhoto]=useState<string|null>(null),[online,setOnline]=useState(false),[seen,setSeen]=useState(''),[registered,setRegistered]=useState(false),[device,setDevice]=useState<string|null>(null);
  const [rows,setRows]=useState<LocalChatMessage[]>([]),[remotes,setRemotes]=useState<Remote[]>([]),[links,setLinks]=useState<Link[]>([]),[own,setOwn]=useState<RemoteDevice[]>([]),[prefs,setPrefs]=useState<Preferences>({muted:false,archived:false});
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[draft,setDraft]=useState(''),[status,setStatus]=useState(''),[connected,setConnected]=useState(false),[syncReady,setSyncReady]=useState(false),[options,setOptions]=useState(false),[approval,setApproval]=useState(''),[retry,setRetry]=useState(0),[directStatus,setDirectStatus]=useState(''),[directProgress,setDirectProgress]=useState(0),[directConfirm,setDirectConfirm]=useState<string|null>(null),[preview,setPreview]=useState<PreviewData|null>(null);
  const [attach,setAttach]=useState(false),[call,setCall]=useState<{mode:CallMode;n:number}|null>(null),[showCodes,setShowCodes]=useState(false),[showDevices,setShowDevices]=useState(false);
@@ -48,8 +50,15 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
    if(!valid()||!uid||!id)return;
    const contact=await getAcceptedContact(id,uid),other=contact.from===uid?contact.to:contact.from;
    if(!valid())return;
-   const opened=await openChatV3(uid);instance=opened;if(!valid())return;
-   const resolved=await opened.resolve();if(!valid())return;
+   let opened=await openChatV3(uid);instance=opened;if(!valid())return;
+   let resolved;
+   try{resolved=await opened.resolve();}catch(e){
+    // Este celular foi substituído por outro: gera chaves novas e assume de novo, sem pedir nada.
+    if(!(e instanceof Error)||!/revogado/.test(e.message))throw e;
+    await opened.close();await resetV3Store(uid);if(!valid())return;
+    opened=await openChatV3(uid);instance=opened;if(!valid())return;resolved=await opened.resolve();
+   }
+   if(!valid())return;
    setPeer(other);setRuntime(opened);setRegistered(resolved.registered);setDevice(resolved.deviceId);
    stop=watchRelationProfile(other,p=>{if(valid()){setConnected(!!p);if(p){setName(p.displayName);setPhoto(p.photoURL);rememberPerson(other,{profile:p});}else setRows([]);}},()=>{if(valid()){setConnected(false);setRows([]);setError('Conversa indisponível.');}},()=>{if(valid()){setConnected(false);setRows([]);}});
   }).catch(e=>{if(valid())setError(friendlyError(e));}).finally(()=>{if(valid())setLoading(false);});
@@ -57,7 +66,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  },[uid,id,retry]);
  useEffect(()=>{if(!uid||!id)return;return watchPreferences(uid,id,setPrefs,e=>setError(friendlyError(e)));},[uid,id]);
  useEffect(()=>{if(!connected){directAbort.current?.abort();setPreview(null);}const sub=AppState.addEventListener('change',s=>{if(s!=='active')directAbort.current?.abort();});return()=>sub.remove();},[connected]);
- useEffect(()=>{setOnline(false);if(!peer)return;return watchPresence(peer,setOnline);},[peer]);
+ useEffect(()=>{setOnline(false);setSeen('');if(!peer)return;return watchSeen(peer,v=>{setOnline(v.online);setSeen(seenText(v));});},[peer]);
  async function update(rt:ChatV3Runtime,other:string,receive=true){
   const g=validity.current;
   await rt.maintain();
@@ -75,7 +84,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   try{await fn();}catch(e){if(g===validity.current)setError(friendlyError(e));}finally{lock.current=false;if(g===validity.current)setBusy(false);}
  }
  // Primeiro aparelho da conta: ativa sozinho, sem botão.
- useEffect(()=>{if(!runtime||device||registered||loading||autoEnroll.current)return;autoEnroll.current=true;void act(activate);},[runtime,device,registered,loading]);
+ useEffect(()=>{if(!runtime||device||loading||autoEnroll.current)return;autoEnroll.current=true;void act(activate);},[runtime,device,registered,loading]);
  useEffect(()=>{
   if(!runtime||!device||!peer||!connected)return;
   const tick=()=>{if(AppState.currentState==='active'||Platform.OS==='web')void act(async()=>{try{await update(runtime,peer);}catch(e){setSyncReady(false);setRows([]);throw e;}},false);};
@@ -85,7 +94,10 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   return()=>{clearInterval(timer);wake();sub.remove();};
  },[runtime,device,peer,connected,id,uid]);
  useEffect(()=>{if(rows.length)requestAnimationFrame(()=>scroll.current?.scrollToEnd({animated:true}));},[rows.length]);
- async function activate(){if(!runtime)return;const r=await runtime.enroll();setRegistered(r.registered);setDevice(r.deviceId);}
+ async function activate(){if(!runtime)return;let r;try{r=await runtime.replace();}catch{
+  // O servidor pede login recente para trocar de celular: confirma com o Google e tenta de novo.
+  if(!await signInWithGoogle())throw new Error('Entre com o Google para usar as conversas neste celular.');r=await runtime.replace();}
+ setRegistered(r.registered);setDevice(r.deviceId);}
  async function resolve(){if(!runtime)return;const r=await runtime.resolve();setRegistered(r.registered);setDevice(r.deviceId);}
  async function refreshDevices(){if(!runtime)return;const a=await runtime.listOwnDevices(),b=await runtime.listLinks();setOwn(a.devices);setLinks(b.links);}
  async function preference(p:Preferences){await savePreferences(uid,id,p);setPrefs(p);}
@@ -96,7 +108,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  }
  const ready=!!runtime&&!!device&&connected&&syncReady&&remotes.length>0&&remotes.every(d=>d.verified);
  const waitingPeer=!!runtime&&!!device&&connected&&syncReady&&remotes.length===0;
- const presence=online?'Online':prefs.muted?'Silenciada':'Conversa protegida';
+ const presence=seen||(prefs.muted?'Silenciada':'Conversa protegida');
  const menu:[IconName,string,()=>void,boolean?][]=[
   ['phone','Ligar por áudio',()=>{setOptions(false);setCall({mode:'audio',n:Date.now()});}],
   [prefs.muted?'bell':'belloff',prefs.muted?'Reativar avisos':'Silenciar',()=>{setOptions(false);void act(()=>preference({...prefs,muted:!prefs.muted}));}],
@@ -120,11 +132,11 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  {runtime&&device?<ChatCallPanel runtime={runtime} requestId={id} peer={peer} name={name} remotes={remotes} ready={ready} disabled={busy||!!directAbort.current} request={call} hideButtons/>:null}
  <KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':undefined} style={{flex:1}}>
  <ScrollView ref={scroll} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled">
- {loading||(runtime&&!device&&!registered&&busy)?<Text style={st.system}>Abrindo conversa protegida…</Text>:null}
+ {loading||(runtime&&!device&&busy)?<Text style={st.system}>Abrindo conversa protegida…</Text>:null}
  {error?<Enter kind="drop" style={st.alert}><Text style={st.alertText}>{error}</Text><PressScale onPress={()=>{setError('');setRetry(v=>v+1);}} label="Tentar novamente" style={st.alertBtn}><Text style={st.alertBtnText}>Tentar novamente</Text></PressScale></Enter>:null}
  {status?<Text style={st.system}>{status}</Text>:null}
  {directStatus?<View style={st.alert}><Text style={st.alertText}>{directStatus} {Math.round(directProgress*100)}%</Text>{directAbort.current?<GhostButton title="Cancelar" onPress={()=>directAbort.current?.abort()}/>:null}</View>:null}
- {!loading&&runtime&&!device&&registered?<Enter kind="up" style={st.card}><Text style={st.cardTitle}>Use este celular nas conversas</Text><Text style={st.cardText}>Sua conta já está ativa em outro aparelho. Peça a vinculação e aprove no aparelho antigo, em Conversa › Meus aparelhos, conferindo se o código abaixo é o mesmo que aparece lá.</Text><Text selectable style={st.code}>{runtime.publicKey}</Text><PrimaryButton title="Pedir vinculação" loading={busy} onPress={()=>void act(async()=>{await runtime.requestLink();setStatus('Aprove este aparelho no celular antigo e toque em Verificar.');})}/><GhostButton title="Verificar aprovação" onPress={()=>void act(resolve)}/></Enter>:null}
+ {!loading&&runtime&&!device&&!busy&&error?<Enter kind="up" style={st.card}><Text style={st.cardTitle}>Não deu para abrir a conversa</Text><Text style={st.cardText}>Confira a internet e tente de novo.</Text><PrimaryButton title="Tentar de novo" onPress={()=>{autoEnroll.current=false;setError('');void act(activate);}}/></Enter>:null}
  {waitingPeer?<Text style={st.system}>{name} ainda não abriu a nova versão do FERV. A mensagem pode ser enviada assim que abrir.</Text>:null}
  {runtime&&device&&connected&&!syncReady&&!error?<Text style={st.system}>Sincronizando…</Text>:null}
  {syncReady&&ready&&!rows.length?<Enter kind="fade"><Text style={st.emptyChat}>Conversa protegida. Diga um oi! 👋</Text></Enter>:null}

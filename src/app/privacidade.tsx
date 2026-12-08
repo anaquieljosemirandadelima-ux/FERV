@@ -25,7 +25,7 @@ export default function Privacidade(){
  return <Screen edges={['top','bottom']}><SettingsHeader title="Privacidade e segurança"/><ScrollView contentContainerStyle={{paddingHorizontal:16,paddingBottom:40,gap:22}}>
  <Section title="Visibilidade" card={false}>
   <ToggleRow label="Aparecer em Pessoas por perto" hint={profile?.visible?'Quem estiver perto pode ver seu perfil.':'Perfil oculto: ninguém te encontra.'} value={!!profile?.visible} disabled={saving} onChange={v=>run(async()=>{if(!user||!profile)return;await setVisibility(user.uid,v);setProfile({...profile,visible:v});})}/>
-  <ToggleRow label="Mostrar distância exata" hint="Sempre mostramos um valor aproximado, para sua segurança." value={false} disabled onChange={()=>{}}/>
+  
   <ToggleRow label="Mostrar quando estou online" hint="Só para quem já conversa com você." value={presence} disabled={saving} onChange={v=>run(async()=>{if(!user)return;await setPresencePreference(user.uid,v);setPresence(v);})}/>
   <ToggleRow label="Bloquear capturas de tela" hint="Sempre ligado nas conversas, álbuns e fotos protegidas." value disabled onChange={()=>{}} last/>
  </Section>

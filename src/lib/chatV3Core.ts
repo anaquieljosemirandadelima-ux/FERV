@@ -52,6 +52,12 @@ export class ChatV3Runtime{
   if(current.registered)throw new Error('Vincule este aparelho em vez de criar outra identidade.');
   await this.transport.enroll();return this.resolveInternal();
  });}
+ // Entrar num celular novo assume a conta (os aparelhos anteriores são desativados), como no WhatsApp.
+ replace(){return this.exclusive(async()=>{
+  const current=await this.resolveInternal();if(current.deviceId)return current;
+  if(!current.registered){await this.transport.enroll();return this.resolveInternal();}
+  await this.transport.call('replace',null,{signingPublicKey:this.publicKey});return this.resolveInternal();
+ });}
  requestLink(){return this.exclusive(()=>this.transport.call('requestLink',null,{signingPublicKey:this.publicKey}));}
  listLinks(){return this.exclusive(()=>this.call<{links:{signingPublicKey:string;expiresAt:number}[]}>('listLinks',{}));}
  approveLink(signingPublicKey:string){return this.exclusive(()=>this.call('approveLink',{signingPublicKey}));}

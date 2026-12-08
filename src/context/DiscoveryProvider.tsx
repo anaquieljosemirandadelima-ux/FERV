@@ -12,7 +12,7 @@ const DiscoveryCtx=createContext<Context|null>(null);
 async function position(){
  // A localização pode demorar indefinidamente com GPS desligado; dar saída recuperável.
  let timer:ReturnType<typeof setTimeout>|undefined;
- try{return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('Não foi possível obter a localização. Ative o GPS e tente novamente.')),20000);})]);}
+ try{return await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Highest}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error('Não foi possível obter a localização. Ative o GPS e tente novamente.')),20000);})]);}
  finally{if(timer)clearTimeout(timer);}
 }
 async function describePlace(latitude:number,longitude:number){

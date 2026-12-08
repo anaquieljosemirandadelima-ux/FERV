@@ -29,7 +29,7 @@ function LegacyChat({readOnly=false,onReturn}:{readOnly?:boolean;onReturn?:()=>v
  if(key){const ok=await isVerified(uid,other,key);if(valid())setVerified(ok);}
  if(!valid())return;
  stop=watchRelationProfile(other,p=>{if(valid()){if(!p){setFatal(true);setRows([]);setError('Perfil indisponível.');}else{setName(p.displayName);setConnected(true);}}},()=>{if(valid()){setFatal(true);setRows([]);setError('Conversa indisponível.');}},()=>{if(valid()){setConnected(false);setRows([]);initial.current=false;}});
- })().catch(e=>{if(valid()){setError(friendlyError(e));setFatal(true);}}).finally(()=>{if(valid())setLoading(false);});
+ })().catch(e=>{if(valid()){const m=friendlyError(e);setError(readOnly&&/Restaure|chave/i.test(m)?'Não há histórico anterior neste aparelho.':m);setFatal(true);}}).finally(()=>{if(valid())setLoading(false);});
  return()=>{active=false;stop?.();};
  },[uid,id,rev]);
  useEffect(()=>{

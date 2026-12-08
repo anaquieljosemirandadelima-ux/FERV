@@ -61,7 +61,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Descoberta opt-in: somente geohash reduzido, sem coordenadas.
+    // Descoberta opt-in: geohash (até ~5 m), lido só pelo dono e pelo servidor; nunca coordenadas.
     match /discoveries/{uid} {
       allow get: if isOwner(uid);
       allow list: if false;
@@ -69,7 +69,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true
         && request.resource.data.keys().hasOnly(['geohash','updatedAt'])
         && request.resource.data.geohash is string
-        && request.resource.data.geohash.matches('^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$')
+        && request.resource.data.geohash.matches('^[0123456789bcdefghjkmnpqrstuvwxyz]{5}([0123456789bcdefghjkmnpqrstuvwxyz]{4})?$')
         && request.resource.data.updatedAt == request.time;
       allow delete: if isOwner(uid);
     }
@@ -287,8 +287,9 @@ service cloud.firestore {
         && notBlocked(uid,request.auth.uid) && acceptedPair(uid,request.auth.uid)
         && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
       allow list: if false;
-      allow create, update: if isOwner(uid) && hasAccount() && request.resource.data.keys().hasOnly(['visible','activeAt'])
+      allow create, update: if isOwner(uid) && hasAccount() && request.resource.data.keys().hasOnly(['visible','activeAt','online'])
         && request.resource.data.visible is bool && request.resource.data.activeAt == request.time
+        && (!('online' in request.resource.data) || request.resource.data.online is bool)
         && (request.resource.data.visible == false || get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
       allow delete: if isOwner(uid);
     }

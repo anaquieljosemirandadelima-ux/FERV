@@ -11,7 +11,7 @@ import { Enter } from '@/components/Motion';
 import { FiltersModal, DEFAULT_RADIUS } from '@/components/FiltersModal';
 import { PressScale, Screen } from '@/components/ui';
 import { TAB_BAR_SPACE } from '@/components/TabBar';
-import { coarseDistance, findNearby, removeLike, sendLike, type Nearby } from '@/lib/social';
+import { distanceText, findNearby, removeLike, sendLike, type Nearby } from '@/lib/social';
 import { DEFAULT_FILTERS, filterNearby, type NearbyFilters } from '@/lib/discovery';
 import { rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
@@ -112,7 +112,7 @@ export default function Perto() {
         contentContainerStyle={{ gap: 10, paddingBottom: TAB_BAR_SPACE + 40 }}
         refreshControl={<RefreshControl refreshing={false} onRefresh={() => { discovery.autoStart(); refresh((v) => v + 1); }} tintColor={C.ink} colors={[C.ink]} />}
         renderItem={({ item, index }) => {
-          const liked = likedIds.has(item.uid), distance = coarseDistance(item.km);
+          const liked = likedIds.has(item.uid), distance = distanceText(item);
           return (
             <Enter kind="up" delay={Math.min(index, 12) * 40}>
               <Tile width={tileW} name={item.profile.displayName} photo={item.profile.photoURL} distance={distance} liked={liked} fav={favorites.ids.includes(item.uid)}
