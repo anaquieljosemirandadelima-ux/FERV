@@ -12,7 +12,7 @@ const pinKey=(uid:string,id:string)=>'ferv.v3.pin.'+uid+'.'+id;
 const sameIdentity=(a:unknown,b:unknown)=>canonical(a as Json)===canonical(b as Json);
 const MAX_TEXT=2000,ROTATION=2*86400000;
 type Copy={targetDevice:string;ciphertext:Ciphertext;sent:boolean};
-export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'delivered'|'received';copies?:Copy[];targetDevices?:string[];error?:string;media?:MediaPointer};
+export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'delivered'|'received';copies?:Copy[];targetDevices?:string[];error?:string;waiting?:boolean;media?:MediaPointer};
 type Resolve={deviceId:string|null;registered:boolean;revoked:boolean};
 type Incoming={senderUid:string;senderDevice:string;senderProtocolDevice:number;requestId:string;messageId:string;ciphertext:string;createdAt:number};
 export type Store=SignalProtocolLocalStore & {close():Promise<void>};
@@ -131,7 +131,9 @@ export class ChatV3Runtime{
  private requireClient(){if(!this.client||!this.actor)throw new Error('Aparelho não ativado.');return this.client;}
  private async save(m:LocalChatMessage){await this.storage.setMetadata(key(m.requestId,m.from,m.id),JSON.stringify(m));}
  private async get(requestId:string,from:string,id:string){const raw=await this.storage.getMetadata(key(requestId,from,id));return raw?JSON.parse(raw) as LocalChatMessage:null;}
- history(requestId:string){return this.exclusive(async()=>{
+ // Leitura local: não espera a fila de rede, então a conversa abre e atualiza na hora.
+ history(requestId:string){return (async()=>{
+  if(this.closed)throw new Error('Chat fechado.');
   if(!this.storage.listMetadataKeys)throw new Error('Armazenamento de histórico indisponível.');
   const result:LocalChatMessage[]=[];let after:string|undefined;
   for(;;){const names=await this.storage.listMetadataKeys({prefix:prefix(requestId),...(after?{after}:{}),limit:100});
@@ -139,8 +141,18 @@ export class ChatV3Runtime{
    if(names.length<100)break;after=names[names.length-1];
   }
   return result.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
- });}
- send(requestId:string,peer:string,text:string){return this.exclusive(()=>this.sendInternal(requestId,peer,text));}
+ })();}
+ // Igual WhatsApp: a mensagem entra no histórico na hora (só gravação local) e a entrega segue em segundo plano, na fila.
+ async send(requestId:string,peer:string,text:string){
+  if(this.closed)throw new Error('Chat fechado.');
+  const body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
+  const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:[]};
+  await this.save(row);
+  void this.exclusive(()=>this.resend(row)).catch(()=>{});
+  return row;
+ }
+ // Resolve quando tudo que já está na fila de rede terminou.
+ settled(){return this.exclusive(async()=>{}).catch(()=>{});}
  private async sendInternal(requestId:string,peer:string,text:string,media?:MediaPointer,expectedDevice?:string){
   const client=this.requireClient(),body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
   const all=await this.peerDevicesInternal(peer,requestId),devices=all.filter(d=>d.identity);
@@ -150,7 +162,7 @@ export class ChatV3Runtime{
   // before network send; retry uses exactly the same ciphertext and ID.
   await this.save(row);
   // Contato ainda sem aparelho com chave publicada: a mensagem fica na fila (relógio) e sai sozinha depois.
-  if(!devices.length)return row;
+  if(!devices.length){row.waiting=true;await this.save(row);return row;}
   try{for(const d of devices)await this.trust(peer,d);await this.prepareCopies(row,devices,client);await this.deliver(row);}
   catch(e){row.error=e instanceof Error?e.message:'Falha no envio';await this.save(row);}
   return row;
@@ -159,7 +171,8 @@ export class ChatV3Runtime{
  private async resend(row:LocalChatMessage){
   try{
    const devices=(await this.peerDevicesInternal(row.to,row.requestId)).filter(d=>d.identity);
-   if(!devices.length){delete row.error;await this.save(row);return row;}
+   if(!devices.length){delete row.error;row.waiting=true;await this.save(row);return row;}
+   delete row.waiting;
    for(const d of devices)await this.trust(row.to,d);
    const ids=devices.map(d=>d.deviceId);
    // Aparelhos do contato mudaram desde que a mensagem foi escrita: cifra de novo só para os atuais.

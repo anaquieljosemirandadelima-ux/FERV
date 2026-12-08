@@ -36,19 +36,20 @@ export default function TabsLayout() {
   useEffect(()=>{
     if(!uid)return;
     let running=false,again=false;
-    const tick=()=>{
+    // Recebe as conversas só quando há aviso de mensagem nova ou o app volta; no intervalo, só entrega a fila (leve).
+    const tick=(full=true)=>{
       if(AppState.currentState!=='active')return;
-      if(running){again=true;return;}
-      running=true;void warmChat(uid,convs.current).finally(()=>{running=false;if(again){again=false;tick();}});
+      if(running){again=again||full;return;}
+      running=true;void warmChat(uid,full?convs.current:[]).finally(()=>{running=false;if(again){again=false;tick();}});
     };
-    tick();const timer=setInterval(tick,60000);
-    const wake=watchChatWake(uid,tick,()=>{});
+    tick();const timer=setInterval(()=>tick(false),45000);
+    const wake=watchChatWake(uid,()=>tick(),()=>{});
     const sub=AppState.addEventListener('change',s=>{if(s==='active')tick();});
     return()=>{clearInterval(timer);wake();sub.remove();};
   },[uid,known]);
   return (
     <DiscoveryProvider><Tabs
-      screenOptions={{ headerShown: false, animation: 'shift' }}
+      screenOptions={{ headerShown: false, animation: 'none' }}
       tabBar={(props) => (
         <TabBar
           badges={{notificacoes:unread}}

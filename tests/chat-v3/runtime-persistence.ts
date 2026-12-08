@@ -37,12 +37,13 @@ async function party(uid:string,label:string){
  const runtime=new ChatV3Runtime(uid,storage,transport,{hash,random:async n=>randomBytes(n),assertSession:()=>{}});
  open.add(runtime);return runtime;
 }
+async function sendDone(rt:ChatV3Runtime,r:string,peer:string,text:string){const row=await rt.send(r,peer,text);await rt.settled();return (await rt.history(r)).find(x=>x.id===row.id)!;}
 async function close(rt:ChatV3Runtime){await rt.close();open.delete(rt);}
 try{
  let a=await party('alice','a'),b=await party('bob','b');
  await a.enroll();await a.maintain();
  // Contato ainda sem aparelho: a mensagem fica na fila, sem erro, e sai quando ele ativar.
- const queued=await a.send(requestId,'bob','Mensagem na fila antes do contato abrir o app');
+ const queued=await sendDone(a,requestId,'bob','Mensagem na fila antes do contato abrir o app');
  assert.equal(queued.status,'pending');assert.equal(queued.error,undefined);
  assert.equal(await a.flushPending(requestId),0);
  await b.enroll();await b.maintain();
@@ -52,7 +53,7 @@ try{
  const ad=(await b.peerDevices('alice',requestId))[0],bd=(await a.peerDevices('bob',requestId))[0];
  assert.equal(await a.safetyCode('bob',bd,requestId),await b.safetyCode('alice',ad,requestId));
  assert.ok(await a.verified('bob',bd));assert.ok(await b.verified('alice',ad));
- const first=await a.send(requestId,'bob','Persistência de verdade 🔐');
+ const first=await sendDone(a,requestId,'bob','Persistência de verdade 🔐');
  assert.equal(first.status,'sent',first.error);
  await b.receive(requestId,'alice');
  assert.equal((await b.history(requestId)).find(x=>x.id===first.id)?.text,first.text);
@@ -66,7 +67,7 @@ try{
  await a.resolve();await b.resolve();
  assert.equal((await b.history(requestId)).find(x=>x.id===first.id)?.text,first.text);
  assert.ok(await a.verified('bob',bd));assert.ok(await b.verified('alice',ad));
- failSend=true;const pending=await a.send(requestId,'bob','Mensagem pendente após falha de rede');
+ failSend=true;const pending=await sendDone(a,requestId,'bob','Mensagem pendente após falha de rede');
  assert.equal(pending.status,'pending');assert.ok(pending.copies?.length);
  await close(a);a=await party('alice','a');await a.resolve();
  failSend=false;const retried=await a.retry(requestId,pending.id);
@@ -105,12 +106,12 @@ try{
  const linkedId=linked.deviceId;assert.ok(linkedId);
  const linkedRemote=(await a.peerDevices('bob',requestId)).find(d=>d.deviceId===linkedId)!;
  await a.verify('bob',linkedRemote);await linked.verify('alice',ad);
- const fanout=await a.send(requestId,'bob','Entrega por aparelho');assert.equal(fanout.status,'sent',fanout.error);
+ const fanout=await sendDone(a,requestId,'bob','Entrega por aparelho');assert.equal(fanout.status,'sent',fanout.error);
  await linked.receive(requestId,'alice');await b.receive(requestId,'alice');
  assert.equal((await linked.history(requestId))[0]?.text,fanout.text);
  await b.revoke(linkedId);await assert.rejects(linked.maintain());
  await assert.rejects(linked.receive(requestId,'alice'));
- const after=await a.send(requestId,'bob','Somente aparelho ativo');assert.equal(after.status,'sent',after.error);
+ const after=await sendDone(a,requestId,'bob','Somente aparelho ativo');assert.equal(after.status,'sent',after.error);
  await b.receive(requestId,'alice');
  assert.equal((await b.history(requestId)).find(x=>x.id===after.id)?.text,after.text);
  console.log('PASS: núcleo real do aplicativo, SQLCipher persistente, retomada após reinício, fanout, verificação, revogação e histórico.');

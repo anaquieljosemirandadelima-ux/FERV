@@ -6,15 +6,17 @@ import {readRecording,type PickedMedia} from '@/lib/mediaPicker';
 import {removeTemporaryMedia} from '@/lib/tempMedia';
 import {friendlyError} from '@/lib/errors';
 import {C,F} from '@/theme';
-const MAX_MS=15000,MIN_MS=700,CANCEL_DX=-90,LOCK_DY=-70;
+// Voz em AAC mono 32 kbps (~4 KB/s): 8 minutos cabem no limite do servidor.
+const VOICE={...RecordingPresets.HIGH_QUALITY,sampleRate:22050,numberOfChannels:1,bitRate:32000};
+const MAX_MS=480000,MIN_MS=700,CANCEL_DX=-90,LOCK_DY=-70;
 const RED='#DC2626';
 const clock=(ms:number)=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
 type Mode='idle'|'hold'|'locked';
 
 // Microfone como no protótipo: segure para gravar, solte para enviar, deslize para a esquerda para cancelar,
-// deslize para cima para travar (aí aparecem apagar, pausar e enviar). Gravações de até 15 segundos (limite atual do servidor de mídia).
+// deslize para cima para travar (aí aparecem apagar, pausar e enviar). Gravações de até 8 minutos.
 export function VoiceButton({onSend,onError,disabled}:{onSend:(f:PickedMedia)=>Promise<void>;onError:(m:string)=>void;disabled?:boolean}){
- const recorder=useAudioRecorder(RecordingPresets.HIGH_QUALITY),state=useAudioRecorderState(recorder,200);
+ const recorder=useAudioRecorder(VOICE),state=useAudioRecorderState(recorder,200);
  const [mode,setModeState]=useState<Mode>('idle'),[cancelling,setCancelling]=useState(false),[paused,setPaused]=useState(false);
  const modeRef=useRef<Mode>('idle'),holding=useRef(false),cancel=useRef(false),starting=useRef<Promise<boolean>|null>(null),startedAt=useRef(0),stopping=useRef(false),duration=useRef(0);
  const pulse=useRef(new Animated.Value(0)).current,enter=useRef(new Animated.Value(0)).current,lift=useRef(new Animated.Value(0)).current;

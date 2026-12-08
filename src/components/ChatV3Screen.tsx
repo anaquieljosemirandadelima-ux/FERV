@@ -137,9 +137,10 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   try{
    const {rt,peer:other}=await r.promise;
    await rt.send(id,other,item.text);
-   // A partir daqui a mensagem está no histórico cifrado (enviada ou pendente com "tocar para repetir").
-   putOutbox(o=>o.filter(x=>x.key!==item.key));
+   // Já está no histórico local (relógio); a entrega roda em segundo plano e a tela atualiza quando terminar.
    if(g===validity.current)showRows(await rt.history(id));
+   putOutbox(o=>o.filter(x=>x.key!==item.key));
+   void rt.settled().then(()=>rt.history(id)).then(h=>{if(g===validity.current)showRows(h);}).catch(()=>{});
   }catch(e){putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:friendlyError(e)}:x));}
  }
  function send(text:string){
@@ -215,6 +216,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
     {mine&&row.media.transport!=='p2p'?<SmallBtn label="Remover do servidor" onPress={()=>void act(async()=>{await runtime!.removeMedia(row.media!);setStatus('Arquivo removido do servidor. Cópias salvas não são apagadas.');})}/>:null}</View>
     {directConfirm===row.media.mediaId?<View style={{gap:6}}><Text style={st.fileMeta}>O outro aparelho precisa estar com a conversa aberta. A conexão direta pode revelar seu IP ao contato.</Text><SmallBtn label="Confirmar conexão direta" onPress={()=>void transfer(row.media!,mine)}/></View>:null}</View>:null}
    {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} selectable onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':row.status==='delivered'?'checks':'check'} size={row.status==='delivered'?16:14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
+   {row.status==='pending'&&row.waiting&&!row.error?<Text style={st.waiting}>Vai ser entregue quando {name||'o contato'} abrir o FERV</Text>:null}
    {row.status==='pending'&&row.error?<Pressable onPress={()=>void act(async()=>{await runtime!.retry(id,row.id);showRows(await runtime!.history(id));},false)} accessibilityRole="button"><Text style={st.waiting}>Tentando de novo… · tocar para enviar agora</Text></Pressable>:null}
   </View></Enter></View>;
  }
