@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { usePreviews } from '@/lib/chatPreview';
 import { watchAllPreferences, type Preferences } from '@/lib/chat';
 import { useAuth } from '@/context/AuthProvider';
 import { usePrivateList, useRelations } from '@/components/SocialUI';
@@ -34,6 +35,9 @@ export default function Conversas() {
   }, [others]);
   const query = normalizeSearch(q);
   const rows = all.filter((r) => !!prefs[r.id]?.archived === archived).filter((r) => !query || normalizeSearch(names[otherParty(uid, r)] ?? '').includes(query));
+  const [tick, setTick] = useState(0);
+  useFocusEffect(useCallback(() => { setTick((t) => t + 1); }, []));
+  const previews = usePreviews(uid, rows.slice(0, 30).map((r) => r.id), tick);
   const loading = rel.loading || blocks.loading;
   return (
     <Screen>
@@ -59,7 +63,7 @@ export default function Conversas() {
           const other = otherParty(uid, item), p = prefs[item.id];
           return (
             <Enter kind="up" delay={Math.min(index, 10) * 50}>
-              <ContactRow uid={other} time={requestTime(item)} subtitle={p?.muted ? 'Silenciada · toque para abrir' : 'Toque para conversar'} muted={p?.muted} last={index === rows.length - 1}
+              <ContactRow uid={other} time={previews[item.id]?.at ?? requestTime(item)} subtitle={previews[item.id] ? (previews[item.id].mine ? 'Você: ' : '') + previews[item.id].text : p?.muted ? 'Silenciada · toque para abrir' : 'Toque para conversar'} muted={p?.muted} last={index === rows.length - 1}
                 onPress={() => router.push({ pathname: '/chat/[id]', params: { id: item.id } })} />
             </Enter>
           );

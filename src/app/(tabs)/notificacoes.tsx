@@ -43,7 +43,7 @@ export default function Notificacoes() {
     <Screen>
       <View style={st.header}>
         <Enter kind="drop"><Icon name="bell" size={28} stroke={2.2} /></Enter>
-        <Enter kind="drop" delay={30} style={{ flex: 1 }}><Text style={st.title} accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit>Notificações</Text></Enter>
+        <Enter kind="drop" delay={30} style={{ flex: 1 }}><Text style={st.title} accessibilityRole="header" numberOfLines={1}>Notificações</Text></Enter>
         {state.unread ? <Enter kind="drop" delay={60}><PressScale onPress={() => void state.markAll().catch((x) => setError(friendlyError(x)))} label="Marcar como lidas" style={st.readAll}><Text style={st.readAllText}>Marcar como lidas</Text></PressScale></Enter> : null}
       </View>
       {error || state.error ? <Text style={st.err}>{error || state.error}</Text> : null}
@@ -83,8 +83,8 @@ function Row({ e, unread, onPress }: { e: Activity; unread: boolean; onPress: ()
 const st = StyleSheet.create({
   header: { paddingTop: 14, paddingLeft: 20, paddingRight: 16, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.7, color: C.ink },
-  readAll: { height: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: C.yellowSoft, justifyContent: 'center' },
-  readAllText: { fontFamily: F.bold, fontSize: 14, color: C.ink },
+  readAll: { minHeight: 40, maxWidth: 118, paddingHorizontal: 14, paddingVertical: 5, borderRadius: 20, backgroundColor: C.yellowSoft, justifyContent: 'center' },
+  readAllText: { fontFamily: F.bold, fontSize: 13, lineHeight: 16, color: C.ink, textAlign: 'center' },
   err: { marginHorizontal: 20, fontFamily: F.regular, fontSize: 13, color: C.danger },
   group: { marginTop: 18, marginBottom: 6, fontFamily: F.bold, fontSize: 15, color: C.text2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 12, paddingHorizontal: 8, marginHorizontal: -8, borderRadius: 16 },

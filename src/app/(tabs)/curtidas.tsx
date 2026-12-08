@@ -12,7 +12,7 @@ import { PressScale, Screen } from '@/components/ui';
 import { useTabBarSpace } from '@/components/TabBar';
 import { mutual, removeLike, sendLike, sendRequest, setPrivateItem } from '@/lib/social';
 import { latestFirst, otherParty, visibleRelations } from '@/lib/interactions';
-import { rememberPerson } from '@/lib/personCache';
+import { recallPerson, rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
 import { C, F } from '@/theme';
 
@@ -85,7 +85,7 @@ function LikeTile({ uid, width, liked, onLike, onOpen, onRemove }: { uid: string
     {onRemove ? <PressScale onPress={onRemove} label="Remover" style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: C.bg, justifyContent: 'center' }}><Text style={{ fontFamily: F.bold, fontSize: 13, color: C.ink }}>Remover</Text></PressScale> : null}
   </View>;
   if (!profile) return <View style={{ width, height: 228, borderRadius: 20, backgroundColor: C.field }} />;
-  return <PhotoTile big width={width} height={228} name={profile.displayName} photo={profile.photoURL} detail={profile.age + ' anos'} liked={liked} onLike={onLike} onOpen={() => onOpen(profile)} />;
+  return <PhotoTile big width={width} height={228} name={profile.displayName} photo={profile.photoURL} detail={recallPerson(uid)?.distance ?? profile.age + ' anos'} liked={liked} onLike={onLike} onOpen={() => onOpen(profile)} />;
 }
 
 function MatchOverlay({ me, other, onClose, onMessage }: { me: string | null; other: string | null; onClose: () => void; onMessage: (other: string) => void }) {

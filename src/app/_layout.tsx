@@ -1,8 +1,8 @@
-import { Stack, usePathname } from 'expo-router';
+import { Stack, router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import {doc,onSnapshot} from 'firebase/firestore';
-import {db} from '@/lib/firebase';
+import {db,emulatorMode} from '@/lib/firebase';
 import {useReducedMotion} from '@/lib/useReducedMotion';
 import {PrivacyShield} from '@/components/PrivacyShield';
 import {type Restriction} from '@/lib/moderation';
@@ -13,7 +13,7 @@ import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { ensureIdentity } from '@/lib/chatKeys';
 import { signOut } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, LogBox, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
 import {OfflineGate,PinGate} from '@/components/AppGates';
@@ -23,6 +23,8 @@ import { AuthProvider, useAuth } from '@/context/AuthProvider';
 import { LogoTile } from '@/components/Logo';
 import { Field, GhostButton, Notice, PrimaryButton } from '@/components/ui';
 import { C, T } from '@/theme';
+// Conferência visual local: sem avisos de desenvolvimento por cima das telas.
+if (emulatorMode) { LogBox.ignoreAllLogs(true); (globalThis as { __fervQAgo?: unknown }).__fervQAgo = (path: string) => router.push(path as never); }
 
 export const unstable_settings = { anchor: 'index' };
 
