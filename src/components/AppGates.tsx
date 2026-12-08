@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
-import { useRouter } from 'expo-router';
 import { PinPad } from '@/components/PinPad';
 import { Enter } from '@/components/Motion';
 import { PressScale, PrimaryButton } from '@/components/ui';
@@ -28,7 +27,7 @@ export function PinGate({ enabled }: { enabled: boolean }) {
 
 // Tela "Sem conexão" do protótipo, mostrada quando o aparelho fica sem internet.
 export function OfflineGate({ enabled }: { enabled: boolean }) {
-  const [offline, setOffline] = useState(false), [dismissed, setDismissed] = useState(false), [checking, setChecking] = useState(false), router = useRouter();
+  const [offline, setOffline] = useState(false), [dismissed, setDismissed] = useState(false), [checking, setChecking] = useState(false);
   useEffect(() => NetInfo.addEventListener((s) => { const off = s.isConnected === false || s.isInternetReachable === false; setOffline(off); if (!off) setDismissed(false); }), []);
   const retry = async () => { setChecking(true); try { const s = await NetInfo.refresh(); setOffline(s.isConnected === false || s.isInternetReachable === false); } finally { setChecking(false); } };
   return (
@@ -42,11 +41,11 @@ export function OfflineGate({ enabled }: { enabled: boolean }) {
         </Enter>
         <Enter kind="rise" delay={80} style={{ alignItems: 'center', gap: 8 }}>
           <Text style={st.title}>Sem conexão</Text>
-          <Text style={st.sub}>Confira o Wi-Fi ou os dados móveis. Suas mensagens são enviadas quando a internet voltar.</Text>
+          <Text style={st.sub}>Confira o Wi-Fi ou os dados móveis. O app volta ao normal assim que a internet voltar.</Text>
         </Enter>
         <Enter kind="rise" delay={140} style={{ alignSelf: 'stretch', gap: 14, marginTop: 14 }}>
           <PrimaryButton title="Tentar de novo" loading={checking} onPress={() => void retry()} />
-          <PressScale onPress={() => { setDismissed(true); router.navigate('/(tabs)/conversas'); }} label="Ver conversas salvas" style={{ alignItems: 'center', padding: 8 }}><Text style={st.link}>Ver conversas salvas</Text></PressScale>
+          <PressScale onPress={() => setDismissed(true)} label="Fechar aviso" style={{ alignItems: 'center', padding: 8 }}><Text style={st.link}>Fechar aviso</Text></PressScale>
         </Enter>
       </View>
     </Modal>
