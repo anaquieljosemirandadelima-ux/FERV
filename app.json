@@ -69,7 +69,9 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Permita gravar mensagens de voz no FERV."
+          "microphonePermission": "Permita gravar mensagens de voz no FERV.",
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
         }
       ],
       [

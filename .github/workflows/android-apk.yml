@@ -253,6 +253,9 @@ jobs:
             echo "::notice title=Emulador abertura::$(grep -E 'TotalTime|WaitTime|Status' smoke/start.txt | tr '\n' ' ')"
             echo "::notice title=Emulador processo após 30 s::$(cat smoke/pid.txt)"
             echo "::notice title=Emulador crashes/ANR::$(wc -l < smoke/crashes.txt) linhas $(head -c 300 smoke/crashes.txt | tr '\n' ' ')"
+            echo "::notice title=Emulador ABIs::$(adb shell getprop ro.product.cpu.abilist)"
+            grep -A45 "FATAL EXCEPTION" smoke/logcat.txt | head -n 90 || true
+            grep -E "ReactNativeJS|E/unknown:React|Unhandled|TypeError|ReferenceError" smoke/logcat.txt | head -n 40 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
