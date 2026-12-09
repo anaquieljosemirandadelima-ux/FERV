@@ -13,6 +13,7 @@ import { useAuth } from '@/context/AuthProvider';
 import { onboardingKey } from '@/lib/onboarding';
 import { Tabs } from 'expo-router/js-tabs';
 import { TabBar, TABS } from '@/components/TabBar';
+import { ActivityToast } from '@/components/ActivityToast';
 
 export default function TabsLayout() {
   const {unread}=useNotificationState();
@@ -52,7 +53,6 @@ export default function TabsLayout() {
       screenOptions={{ headerShown: false, animation: 'none' }}
       tabBar={(props) => (
         <TabBar
-          badges={{notificacoes:unread}}
           activeRoute={props.state.routes[props.state.index]?.name ?? 'perto'}
           onSelect={(route) => {
             const r = props.state.routes.find((x) => x.name === route);
@@ -61,6 +61,6 @@ export default function TabsLayout() {
         />
       )}>
       {TABS.map((t) => <Tabs.Screen key={t.route} name={t.route} options={{ title: t.label }} />)}
-    </Tabs></DiscoveryProvider>
+    </Tabs><ActivityToast unread={unread} onOpen={()=>router.push('/notificacoes')} /></DiscoveryProvider>
   );
 }
