@@ -13,7 +13,6 @@ import { useAuth } from '@/context/AuthProvider';
 import { onboardingKey } from '@/lib/onboarding';
 import { Tabs } from 'expo-router/js-tabs';
 import { TabBar, TABS } from '@/components/TabBar';
-import { ActivityToast } from '@/components/ActivityToast';
 
 export default function TabsLayout() {
   const {unread}=useNotificationState();
@@ -61,6 +60,6 @@ export default function TabsLayout() {
         />
       )}>
       {TABS.map((t) => <Tabs.Screen key={t.route} name={t.route} options={{ title: t.label }} />)}
-    </Tabs><ActivityToast unread={unread} onOpen={()=>router.push('/notificacoes')} /></DiscoveryProvider>
+    </Tabs></DiscoveryProvider>
   );
 }

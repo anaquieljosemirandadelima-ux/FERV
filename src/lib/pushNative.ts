@@ -49,7 +49,8 @@ export function listenNotificationTap(onTap:()=>void){
  if(!pushSupported())return ()=>{};
  let live=true;const act=(r:Notifications.NotificationResponse|null)=>{if(live&&r?.notification.request.content.data?.type==='ferv_activity'){onTap();void Notifications.clearLastNotificationResponseAsync();}};
  const sub=Notifications.addNotificationResponseReceivedListener(act);void Notifications.getLastNotificationResponseAsync().then(act).catch(()=>{});
- Notifications.setNotificationHandler({handleNotification:async()=>({shouldShowBanner:true,shouldShowList:true,shouldPlaySound:false,shouldSetBadge:false})});
+ // Com o app aberto não aparece nada; a notificação do aparelho só aparece com o app fechado ou em segundo plano.
+ Notifications.setNotificationHandler({handleNotification:async()=>({shouldShowBanner:false,shouldShowList:false,shouldPlaySound:false,shouldSetBadge:false})});
  return()=>{live=false;sub.remove();Notifications.setNotificationHandler(null);};
 }
 
