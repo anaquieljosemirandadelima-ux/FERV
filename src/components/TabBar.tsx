@@ -6,11 +6,9 @@ import { useReducedMotion } from '@/lib/useReducedMotion';
 import { C, F } from '@/theme';
 import { Icon, type IconName } from './Icon';
 
-// Ordem da referência aprovada: Perto, Fervo, Conversas, Álbuns, Curtidas, Perfil.
-// "Fervo" (chama) abre a tela de atividades/notificações (mesma rota de antes).
+// Ordem definida pelo dono: Perto, Conversas, Álbuns, Curtidas, Perfil.
 export const TABS: { route: string; label: string; icon: IconName }[] = [
   { route: 'perto', label: 'Pessoas por perto', icon: 'pin' },
-  { route: 'notificacoes', label: 'Fervo', icon: 'flame' },
   { route: 'conversas', label: 'Conversas', icon: 'chat' },
   { route: 'albuns', label: 'Álbuns', icon: 'albums' },
   { route: 'curtidas', label: 'Curtidas', icon: 'heart' },

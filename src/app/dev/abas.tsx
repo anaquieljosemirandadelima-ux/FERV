@@ -10,7 +10,7 @@ export default function DevAbas() {
   return (
     <View style={{ flex: 1 }}>
       <NotYet icon={t.icon} title={t.label} stage={0} what="Prévia da barra de abas." />
-      <TabBar activeRoute={tab} onSelect={setTab} badges={{ notificacoes: 3 }} />
+      <TabBar activeRoute={tab} onSelect={setTab}  />
     </View>
   );
 }
