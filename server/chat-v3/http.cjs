@@ -2,7 +2,7 @@
 // Explicitly gated HTTP adapter. Supply a real Firebase Admin authority at deployment.
 // Do not activate until rate limiting, secure local store, discovery and audit are complete.
 const MAX_BODY=240000;
-function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderation,discovery}={}){
+function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderation,discovery,warm}={}){
  if(enabled&&typeof rateLimit!=='function')throw new Error('Rate limiter required');
  return async function(req,res){
   const origin=req.headers.origin;
@@ -14,6 +14,8 @@ function handler(service,{enabled=false,allowedOrigins=[],rateLimit,push,moderat
   if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type');}
   if(req.method==='OPTIONS'){res.statusCode=204;return res.end();}
   if(!enabled)return send(503,{error:'Chat V3 not enabled'});
+  // Sem login e sem dados: só acorda o servidor e devolve a hora dele (o app usa para o Online e o visto por último).
+  if(req.url==='/warm'&&req.method==='GET'){if(warm)await warm();return send(200,{now:Date.now()});}
   if(req.method!=='POST')return send(405,{error:'Method not allowed'});
   if(!['/issue','/execute','/call','/push/register','/push/social','/moderation/list','/moderation/review','/moderation/privacy','/privacy/delete-request','/discovery/nearby'].includes(req.url))return send(404,{error:'Not found'});
   const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization??'')?.[1];

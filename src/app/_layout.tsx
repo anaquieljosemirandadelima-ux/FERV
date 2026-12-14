@@ -54,7 +54,8 @@ function Gate() {
   useEffect(()=>{setConfirmedRequest(null);if(!chatV3Enabled||!uid||status!=='ready'||!restriction)return;let live=true;const stop=onSnapshot(doc(db(),'privacyRequests',uid),{includeMetadataChanges:true},s=>{if(live&&!s.metadata.fromCache){const v=s.data();setConfirmedRequest({uid,confirmed:v?.uid===uid&&v?.confirmed===true&&['pending','processing','completed'].includes(v.state)});}},()=>{if(live)setConfirmedRequest(null);});return()=>{live=false;stop();};},[uid,status,restriction?.kind]);
   const deletionConfirmed=confirmedRequest?.uid===uid&&confirmedRequest?.confirmed===true;
   const sensitive=path.startsWith('/chat/')||path.startsWith('/album/')||path==='/seguranca-conversas'||path==='/privacidade'||path==='/moderacao';
-  const devPreview = __DEV__ && path.startsWith('/dev');
+  // Galerias /dev: só em desenvolvimento ou na cópia x86_64 de teste do emulador (nunca no APK distribuído).
+  const devPreview = (__DEV__ || process.env.EXPO_PUBLIC_FERV_QA === '1') && path.startsWith('/dev');
 
   if(!localReady){return <Center><LogoTile size={80}/>{localError?<><Notice>Não foi possível concluir a limpeza local confirmada. Feche outras abas ou telas do FERV e tente novamente. Nenhum histórico de outras contas será apagado.</Notice><GhostButton title="Repetir limpeza" onPress={()=>setLocalRetry(v=>v+1)}/></>:<ActivityIndicator color={C.ink}/>}</Center>;}
   if (status === 'unconfigured' && !devPreview) {
@@ -108,6 +109,7 @@ function Gate() {
       <Stack.Protected guard={__DEV__}>
         <Stack.Screen name="dev/anexos" />
         <Stack.Screen name="dev/abas" />
+        <Stack.Screen name="dev/bolhas" />
       </Stack.Protected>
     </Stack><PrivacyShield enabled={status==='ready'&&sensitive}/><PinGate enabled={status==='ready'}/><OfflineGate enabled={status==='ready'}/></CallInviteProvider></NotificationProvider>
   );

@@ -38,8 +38,11 @@ function createAdminHandler({auth:rawAuth,db,messaging,enabled=false,allowedOrig
    tx.set(ref,{windowStart,count:count+1});return true;
   });
  }
- const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push,moderation:moderation({auth,db}),discovery:discoveryService({auth,db})});
+ const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push,moderation:moderation({auth,db}),discovery:discoveryService({auth,db}),warm:warmer(db)});
  const deletion=deletionWorker({auth,db,enabled:enabled&&deletionEnabled});handle.drainDeletion=()=>deletion.drain();
  handle.drainPush=()=>push.drain();handle.drainCalls=()=>drainCalls(db);handle.drainRetention=()=>enabled?drainRetention(db):Promise.resolve(0);return handle;
 }
-module.exports={createAdminHandler};
+// Acorda a instância: abre a conexão com o Firestore e pega o token do Google antes da 1ª mensagem.
+// No máximo 1 leitura por minuto por instância, mesmo se chamarem muito.
+function warmer(db){let last=0,running=null;return async()=>{if(Date.now()-last<60000)return;last=Date.now();running=running??db.collection('chatV3Limits').doc('warm').get().catch(()=>{}).finally(()=>{running=null;});await running;};}
+module.exports={createAdminHandler,warmer};

@@ -13,6 +13,10 @@
       "destination": "/api/chat-v3?route=execute"
     },
     {
+      "source": "/warm",
+      "destination": "/api/chat-v3?route=warm"
+    },
+    {
       "source": "/call",
       "destination": "/api/chat-v3?route=call"
     },

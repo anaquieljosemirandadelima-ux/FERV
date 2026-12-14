@@ -13,3 +13,5 @@ export function filterNearby(rows:Nearby[],f:NearbyFilters,blocked:readonly stri
  return rows.filter(({uid,profile:p})=>p.visible&&!excluded.has(uid)&&p.age>=f.minAge&&p.age<=f.maxAge&&normalizeSearch(p.displayName).includes(name)&&(!f.body||p.bodyType===f.body)&&(!f.lookingFor||p.lookingFor.includes(f.lookingFor))&&(!f.style||p.styles.includes(f.style))&&(!f.photoOnly||!!p.photoURL)).sort((a,b)=>f.sort==='age'?a.profile.age-b.profile.age||dist(a)-dist(b)||a.uid.localeCompare(b.uid):dist(a)-dist(b)||a.uid.localeCompare(b.uid));
 }
 const dist=(r:Nearby)=>r.m??r.km*1000;
+/** Aceita a nova leitura do GPS se for boa (até 100 m), não pior que a última gravada, ou se a última já tem mais de 30 min. */
+export function acceptFix(acc:number,lastAcc:number,sinceLastWrite:number){return acc<=100||acc<=lastAcc*1.5||sinceLastWrite>=30*60*1000;}

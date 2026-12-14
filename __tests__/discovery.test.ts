@@ -6,3 +6,11 @@ test('filtra nome sem acentos, idade, estilo e procura',()=>expect(filterNearby(
 test('bloqueios, visibilidade, foto e ordenação',()=>{expect(filterNearby(rows,DEFAULT_FILTERS,['b']).map(x=>x.uid)).toEqual(['c','a']);expect(filterNearby(rows,{...DEFAULT_FILTERS,photoOnly:true})).toEqual([]);expect(filterNearby(rows,{...DEFAULT_FILTERS,sort:'age'}).map(x=>x.uid)).toEqual(['a','c','b']);});
 test('descarta localização antiga ou inválida',()=>{expect(freshDiscovery(0,DISCOVERY_MAX_AGE+1)).toBe(false);expect(freshDiscovery(undefined,100)).toBe(false);expect(freshDiscovery(100,100)).toBe(true);});
 test('não grava repetidamente dentro da mesma célula',()=>{expect(shouldWrite('a','a',100,101)).toBe(false);expect(shouldWrite('a','b',100,101)).toBe(true);expect(shouldWrite('a','a',100,100+WRITE_INTERVAL)).toBe(true);});
+
+import { acceptFix } from '../src/lib/discovery';
+test('leitura ruim do GPS não substitui posição boa recente', () => {
+  expect(acceptFix(12, 8, 60000)).toBe(true);
+  expect(acceptFix(900, 10, 60000)).toBe(false);
+  expect(acceptFix(900, 10, 31 * 60000)).toBe(true);
+  expect(acceptFix(300, 400, 60000)).toBe(true);
+});

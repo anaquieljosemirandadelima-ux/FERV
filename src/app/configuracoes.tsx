@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { diagText } from '@/lib/diagLog';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthProvider';
 import { LinkRow, Section, SettingsHeader, ToggleRow } from '@/components/SettingsUI';
@@ -13,7 +14,7 @@ const SIZES = [['small', 'Pequeno'], ['medium', 'Médio'], ['large', 'Grande']] 
 
 export default function Configuracoes() {
   const { user } = useAuth(), router = useRouter(), settings = useSettings();
-  const [push, setPush] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
+  const [diagOpen, setDiagOpen] = useState(false), [push, setPush] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
   useEffect(() => { if (user) void pushEnabled(user.uid).then(setPush); }, [user?.uid]);
   if (!user) return null;
   const togglePush = (v: boolean) => { if (busy) return; setBusy(true); setErr(null); void (v ? enablePush(user.uid) : disablePush(user.uid)).then(() => setPush(v)).catch((e) => setErr(friendlyError(e))).finally(() => setBusy(false)); };
@@ -38,8 +39,14 @@ export default function Configuracoes() {
           </View>
         </Section>
         <Section title="Mais" delay={180}>
-          <LinkRow icon="shield" label="Segurança das conversas" onPress={() => router.push('/seguranca-conversas')} last />
+          <LinkRow icon="shield" label="Segurança das conversas" onPress={() => router.push('/seguranca-conversas')} />
+          <LinkRow icon="info" label="Diagnóstico técnico" value={diagOpen ? 'Ocultar' : ''} onPress={() => setDiagOpen((v) => !v)} last />
         </Section>
+        {diagOpen ? <View style={st.diag}>
+          <Text style={st.note}>Só tempos e códigos das operações. Sem mensagens, nomes ou localização.</Text>
+          <Text style={st.diagText} selectable>{diagText() || 'Nada registrado ainda. Use o app e volte aqui.'}</Text>
+          <PressScale onPress={() => void Share.share({ message: 'Diagnóstico FERV\n' + diagText() })} label="Enviar diagnóstico" style={st.diagBtn}><Text style={st.label}>Enviar diagnóstico</Text></PressScale>
+        </View> : null}
         {err ? <Text style={[st.note, { color: C.danger }]}>{err}</Text> : null}
       </ScrollView>
     </Screen>
@@ -54,5 +61,8 @@ const st = StyleSheet.create({
   segBtn: { flex: 1, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   segOn: { backgroundColor: C.yellow },
   segText: { fontFamily: F.semibold, color: C.ink },
+  diag: { gap: 10 },
+  diagText: { fontFamily: 'monospace', fontSize: 11, color: C.ink, backgroundColor: C.field, borderRadius: 12, padding: 10 },
+  diagBtn: { height: 48, borderRadius: 24, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
   preview: { alignSelf: 'flex-end', maxWidth: '85%', padding: 12, borderRadius: 18, borderTopRightRadius: 6, backgroundColor: '#FDE68A' },
 });

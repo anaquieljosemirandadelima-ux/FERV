@@ -1,3 +1,4 @@
+import {acceptFix} from '@/lib/discovery';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import {AppState,Platform,Linking} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -17,7 +18,8 @@ async function position(){
   let best:Location.LocationObject|null=null,done=false,sub:Location.LocationSubscription|null=null;
   const fail=()=>new Error('Não foi possível obter a localização. Ative o GPS e tente novamente.');
   const finish=()=>{if(done)return;done=true;clearTimeout(soft);clearTimeout(hard);sub?.remove();if(best)resolve(best);else reject(fail());};
-  const soft=setTimeout(()=>{if(best)finish();},10000),hard=setTimeout(finish,20000);
+  // Aos 10 s só aceita se já tiver uma leitura de GPS boa (até 50 m); senão espera até 25 s pela melhor.
+  const soft=setTimeout(()=>{if(best&&(best.coords.accuracy??9999)<=50)finish();},10000),hard=setTimeout(finish,25000);
   void Location.watchPositionAsync({accuracy:Location.Accuracy.BestForNavigation,timeInterval:1000,distanceInterval:0},loc=>{
    if(done)return;const acc=loc.coords.accuracy??9999;
    if(!best||acc<(best.coords.accuracy??9999))best=loc;
@@ -33,7 +35,7 @@ async function describePlace(latitude:number,longitude:number){
 export function DiscoveryProvider({children}:{children:ReactNode}){
  const {user,profile}=useAuth(),uid=user?.uid??'',visible=profile?.visible===true;
  const [place,setPlace]=useState<string|null>(null),[hash,setHash]=useState<string|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[revision,setRevision]=useState(0),[retryCount,setRetry]=useState(0),[pendingHide,setPendingHide]=useState(false);
- const current=useRef<string|null>(null),lastWrite=useRef(0),generation=useRef(0),lock=useRef(false),queue=useRef<Promise<void>>(Promise.resolve());
+ const current=useRef<string|null>(null),lastAccuracy=useRef(9999),lastWrite=useRef(0),generation=useRef(0),lock=useRef(false),queue=useRef<Promise<void>>(Promise.resolve());
  const hideKey='ferv:discovery-off:'+uid;
  const active=(g:number)=>g===generation.current&&auth().currentUser?.uid===uid&&visible;
  function saveHash(h:string|null){current.current=h;setHash(h);}
@@ -76,6 +78,10 @@ export function DiscoveryProvider({children}:{children:ReactNode}){
   void describePlace(pos.coords.latitude,pos.coords.longitude).then(p=>{if(p&&active(g))setPlace(p);});
   if(!active(g)||(!ask&&Platform.OS!=='web'&&AppState.currentState!=='active'))return;
   const coords:[number,number]=[pos.coords.latitude,pos.coords.longitude],next=discoveryCell(coords);
+  // Leitura ruim (rede de celular, centenas de metros de erro) não substitui uma posição boa recente:
+  // era isso que deixava a distância errada para as outras pessoas.
+  const acc=pos.coords.accuracy??9999;
+  if(!ask&&current.current&&!acceptFix(acc,lastAccuracy.current,Date.now()-lastWrite.current))return;
   // A busca de pessoas só é refeita quando o lugar muda (ou a pessoa pede); antes cada atualização de GPS
   // (a cada 60 s) refazia a busca e estourava o limite do servidor (6 buscas a cada 5 min).
   let moved=ask;
@@ -83,7 +89,7 @@ export function DiscoveryProvider({children}:{children:ReactNode}){
    if(ask){await AsyncStorage.removeItem(hideKey);if(!active(g))return;}
    const previous=current.current,saved=await enableDiscovery(uid,coords);
    if(!active(g))return;
-   lastWrite.current=Date.now();saveHash(saved);if(saved!==previous)moved=true;
+   lastWrite.current=Date.now();lastAccuracy.current=acc;saveHash(saved);if(saved!==previous)moved=true;
   }
   if(active(g)){setPendingHide(false);if(moved)setRevision(x=>x+1);setError(null);}
  }

@@ -342,8 +342,9 @@ export class ChatV3Runtime{
    if(prior?.from===peer&&prior.requestId===requestId)return {item,e:null as Incoming|null};
    return {item,e:inline.get(item.messageId)??await this.call<Incoming>('readEnvelope',{messageId:item.messageId})};
   }));
-  for(const {item,e:read} of fetched){
-
+  // Uma mensagem com problema não trava as outras: fica sem confirmação (volta na próxima) e o resto segue.
+  let failure:unknown=null;
+  for(const {item,e:read} of fetched){try{
    if(!read){await client.completeReceive(item.messageId);ack(item.messageId);continue;}
    const e=read;
    if(e.senderUid!==peer||e.requestId!==requestId||e.senderProtocolDevice!==1)throw new Error('Origem da mensagem inválida.');
@@ -369,12 +370,13 @@ export class ChatV3Runtime{
    if(payload.media?.albumId)await this.storage.setMetadata('ferv.v3.album.'+payload.media.albumId+'.'+payload.media.mediaId,JSON.stringify(payload.media));
    await client.completeReceive(outcome.messageId);ack(e.messageId);
    got.push(e.messageId);
-  }
+  }catch(err){failure=failure??err;}}
   // Avisa o contato que as mensagens chegaram. Falha aqui nunca derruba o recebimento.
   const acks:Promise<unknown>[]=[];
   if(this.inboxV2)for(let x=0;x<ackIds.length;x+=50)acks.push(this.call('ackEnvelopes',{messageIds:ackIds.slice(x,x+50)}).catch(()=>{}));
   else for(const messageId of ackIds)acks.push(this.call('ackEnvelope',{messageId}).catch(()=>{}));
   await Promise.all([...acks,got.length?this.sendReceipt(requestId,peer,got).catch(()=>{}):null]);
+  if(failure&&!got.length&&!ackIds.length)throw failure;
  });}
  private async sendReceipt(requestId:string,peer:string,ids:string[]){
   const client=this.requireClient(),devices=(await this.peerDevicesInternal(peer,requestId)).filter(d=>d.identity);

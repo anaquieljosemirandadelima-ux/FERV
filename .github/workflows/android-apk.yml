@@ -207,7 +207,9 @@ jobs:
         env:
           FERV_ANDROID_SIGNING: ${{ secrets.FERV_ANDROID_SIGNING }}
         run: |
-          ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+          # Cópia de teste: refaz o JS com as galerias /dev liberadas (EXPO_PUBLIC_FERV_QA=1). Nunca vai para o APK distribuído.
+          rm -rf app/build/generated/assets/createBundleReleaseJsAndAssets app/build/generated/res/createBundleReleaseJsAndAssets app/build/intermediates/assets/release
+          EXPO_PUBLIC_FERV_QA=1 ./gradlew :app:assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
           cd .. && python3 <<'PY'
           import os,json,base64,tempfile,subprocess
           from pathlib import Path
@@ -245,6 +247,9 @@ jobs:
     timeout-minutes: 40
     continue-on-error: true
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          sparse-checkout: scripts/qa
       - uses: actions/download-artifact@v4
         with:
           name: FERV-emulator-build
@@ -276,6 +281,7 @@ jobs:
             echo "::notice title=Emulador tempo de abertura (ms)::fria 1 $(grep -o 'TotalTime: [0-9]*' smoke/start.txt) | quente $(grep -o 'TotalTime: [0-9]*' smoke/warm.txt) | fria 2 $(grep -o 'TotalTime: [0-9]*' smoke/cold2.txt)"
             adb shell dumpsys meminfo com.fervo.app | grep -E "TOTAL PSS|TOTAL:" | head -n 1 > smoke/mem.txt || true
             echo "::notice title=Emulador memória::$(cat smoke/mem.txt)"
+            bash scripts/qa/emu-shots.sh /dev/bolhas /dev/abas
             adb logcat -d > smoke/logcat.txt || true
             grep -E "FATAL EXCEPTION|ANR in com.fervo.app|Process: com.fervo.app" smoke/logcat.txt > smoke/crashes.txt || true
             echo "::notice title=Emulador install::$(tail -n 1 smoke/install.txt)"

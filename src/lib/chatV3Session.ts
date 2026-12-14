@@ -63,9 +63,9 @@ export async function warmChat(uid:string,conversations:string[]=[]){
   await chatDevice(uid,false);const rt=await chatRuntime(uid);
   // A conversa aberta na tela já recebe sozinha; aqui só as outras recentes, sem furar a fila dela.
   const others=conversations.filter(id=>id!==openConversation).slice(0,8);
-  if(others.length)await new Promise(r=>setTimeout(r,1500));
+  // Primeiro sai o que eu mandei (fila), depois recebe as outras conversas.
+  await rt.flushPending().catch(()=>{});
   for(const id of others){const peer=peerFromId(id,uid);if(peer)await rt.receive(id,peer).catch(()=>{});}
-  await rt.flushPending();
  }catch{/* tenta de novo no próximo retorno ao app */}
 }
 // Celular substituído: apaga só o banco local deste celular e assume a conta aqui. Exige toque explícito.

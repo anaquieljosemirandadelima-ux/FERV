@@ -1,4 +1,6 @@
 import {TEXT_SCALE,useSettings} from '@/lib/settings';
+import {warmServer} from '@/lib/serverClock';
+import {diag} from '@/lib/diagLog';
 import type React from 'react';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {AppState,FlatList,Linking,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,type NativeScrollEvent,type NativeSyntheticEvent} from 'react-native';
@@ -52,6 +54,8 @@ const rowKey=(r:Row)=>r.kind==='msg'?r.row.from+':'+r.row.id:r.out.key;
 // Conversa igual ao protótipo aprovado. Segurança: criptografia por aparelho; o aparelho do contato é confiado
 // automaticamente na primeira vez (como no WhatsApp). Se a chave mudar depois, o envio trava e a pessoa é avisada.
 export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
+ // Ao abrir a conversa o servidor já acorda (o 1º envio não espera os ~5 s de partida a frio).
+ useEffect(()=>{void warmServer();},[]);
  const uid=useAuth().user?.uid??'',router=useRouter(),scale=TEXT_SCALE[useSettings().textSize];
  const guess=peerFromId(id,uid),cached=guess?recallPerson(guess):null;
  const [runtime,setRuntime]=useState<ChatV3Runtime|null>(null),[peer,setPeer]=useState(guess),[name,setName]=useState(cached?.profile.displayName??''),[photo,setPhoto]=useState<string|null>(cached?.profile.photoURL??null),[online,setOnline]=useState(false),[seen,setSeen]=useState(''),[device,setDevice]=useState<string|null>(null);
@@ -109,18 +113,21 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   for(const d of found)if(d.identity&&!await rt.verified(other,d))await rt.verify(other,d);
   const next=await Promise.all(found.map(async d=>({device:d,verified:await rt.verified(other,d),code:d.identity?await rt.safetyCode(other,d,id):''})));
   if(g!==validity.current)return;setRemotes(next);
-  await rt.receive(id,other);
+  // Receber e enviar a fila são independentes: uma falha ao receber não pode prender as mensagens no relógio.
+  let failure:unknown=null;
+  try{await rt.receive(id,other);}catch(e){failure=e;}
   // Mensagens na fila (contato ainda sem aparelho pronto ou rede caiu) saem sozinhas assim que der.
-  await rt.flushPending(id);
+  try{await rt.flushPending(id);}catch(e){failure=failure??e;}
   const history=await rt.history(id);
   if(g===validity.current){showRows(history);setSynced(true);}
+  if(failure)throw failure;
  }
  // Sincronização em segundo plano: nunca bloqueia o envio, nunca apaga a lista; se falhar, mostra um aviso discreto.
  const sync=useCallback(()=>{
   const r=readyRef.current;if(!r)return;
   if(syncing.current){again.current=true;return;}
   syncing.current=true;const g=validity.current;
-  void r.promise.then(({rt,peer:other})=>update(rt,other)).then(()=>{if(g===validity.current)setSyncError('');},e=>{if(g===validity.current&&!(e instanceof DeviceReplacedError))setSyncError(friendlyError(e));}).finally(()=>{syncing.current=false;if(again.current&&g===validity.current){again.current=false;sync();}});
+  void r.promise.then(({rt,peer:other})=>update(rt,other)).then(()=>{if(g===validity.current)setSyncError('');},e=>{diag('chat.sync',false,undefined,(e as {status?:number})?.status??String((e as Error)?.name??'erro'));if(g===validity.current&&!(e instanceof DeviceReplacedError))setSyncError(friendlyError(e));}).finally(()=>{syncing.current=false;if(again.current&&g===validity.current){again.current=false;sync();}});
  // eslint-disable-next-line react-hooks/exhaustive-deps
  },[id]);
  useEffect(()=>{
@@ -224,7 +231,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   const fresh=rowTime(item)>mountedAt.current;
   if(item.kind==='out'){const o=item.out;return <View>
    {showDay?<Text style={st.day}>{day}</Text>:null}
-   <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,{justifyContent:'flex-end'}]}><View style={[st.bubble,st.mine]}>
+   <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,{justifyContent:'flex-end'}]}><View style={[st.bubble,st.cap,st.mine]}>
     {o.reply?<View style={[st.quote,st.quoteMine]}><Text style={st.quoteName} numberOfLines={1}>{o.reply.from===uid?'Você':name||'Contato'}</Text><Text style={st.quoteText} numberOfLines={2}>{o.reply.text}</Text></View>:null}
     <View style={st.textRow}>{o.media?<View style={{flexDirection:'row',alignItems:'center',gap:8}}><Icon name={o.media.mime.startsWith('image/')?'img':o.media.mime.startsWith('audio/')?'mic':o.media.mime.startsWith('video/')?'video':'file'} size={18}/><Text style={st.text}>{o.text}</Text>{o.failed?null:<Text style={st.waiting}>Enviando…</Text>}</View>:<Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{o.text}</Text>}<View style={st.meta}><Text style={[st.time,{color:'#92400E'}]}>{hhmm(o.createdAt)}</Text><Icon name={o.failed?'info':'clock'} size={14} color={o.failed?C.danger:'#92400E'} stroke={2.2}/></View></View>
     {o.failed?<Pressable onPress={()=>void (o.media?uploadFile(o):deliver(o))} accessibilityRole="button"><Text style={st.retry}>Não enviada · {o.failed} · tocar para repetir</Text></Pressable>:null}
@@ -233,7 +240,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   return <View>
   {showDay?<Text style={st.day}>{day}</Text>:null}
   <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,mine?{justifyContent:'flex-end'}:null]}>
-  <SwipeReply onReply={()=>startReply(row)}><View style={[st.bubble,mine?st.mine:st.theirs]}>
+  <SwipeReply style={st.swipe} onReply={()=>startReply(row)}><View style={[st.bubble,mine?st.mine:st.theirs]}>
    {row.reply?<View style={[st.quote,mine?st.quoteMine:null]}><Text style={st.quoteName} numberOfLines={1}>{row.reply.from===uid?'Você':name||'Contato'}</Text><Text style={st.quoteText} numberOfLines={2}>{row.reply.text}</Text></View>:null}
    {row.media?<View style={{gap:8}}><View style={st.fileRow}><View style={st.fileIcon}><Icon name={row.media.mime.startsWith('image/')?'img':row.media.mime.startsWith('audio/')?'mic':row.media.mime.startsWith('video/')?'video':'file'} size={20}/></View><View style={{flex:1}}><Text style={st.fileName} numberOfLines={1}>{row.media.name||'Arquivo'}</Text><Text style={st.fileMeta}>{Math.ceil(row.media.bytes/1024)} KB{row.media.transport==='p2p'?' · direto':''}</Text></View></View>
     <View style={st.fileActions}><SmallBtn label="Abrir" onPress={()=>void act(async()=>{const bytes=await runtime!.downloadMedia(row.media!);setPreview({data:bytes,name:row.media!.name,mime:row.media!.mime});})}/>
@@ -337,7 +344,8 @@ const st=StyleSheet.create({
  quoteText:{fontFamily:F.regular,fontSize:13,color:C.text2},
  replyBar:{flexDirection:'row',alignItems:'center',gap:10,marginHorizontal:12,marginBottom:6,paddingLeft:10,paddingRight:6,paddingVertical:6,borderLeftWidth:3,borderLeftColor:C.yellow,backgroundColor:C.field,borderRadius:12},
  replyX:{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center'},
- bubble:{maxWidth:'80%',minWidth:90,paddingHorizontal:12,paddingVertical:8,gap:4},
+ swipe:{maxWidth:'80%'},cap:{maxWidth:'80%'},
+ bubble:{minWidth:90,paddingHorizontal:12,paddingVertical:8,gap:4},
  mine:{backgroundColor:'#FDE68A',borderRadius:18,borderTopRightRadius:6},
  theirs:{backgroundColor:C.field,borderRadius:18,borderTopLeftRadius:6},
  textRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'flex-end',justifyContent:'flex-end',gap:10},
@@ -363,3 +371,9 @@ const st=StyleSheet.create({
  sheetTitle:{fontFamily:F.heavy,fontSize:20,color:C.ink},
  code:{fontFamily:F.bold,fontSize:18,letterSpacing:1,color:C.ink,textAlign:'center',paddingVertical:8,backgroundColor:C.field,borderRadius:14,overflow:'hidden'},
 });
+
+/** Só para a galeria de QA: mesmo balão de texto do chat, com os mesmos estilos e o mesmo gesto. */
+export function DemoBubble({mine,text,time,status,swipe=true}:{mine:boolean;text:string;time:string;status?:'pending'|'sent'|'delivered';swipe?:boolean}){
+ const body=<View style={[st.bubble,mine?st.mine:st.theirs]}><View style={st.textRow}><Text style={st.text}>{text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{time}</Text>{mine?<Icon name={status==='pending'?'clock':status==='delivered'?'checks':'check'} size={status==='delivered'?16:14} color={status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View></View>;
+ return <View style={[st.line,mine?{justifyContent:'flex-end'}:null,{paddingHorizontal:12,marginVertical:3}]}>{swipe?<SwipeReply style={st.swipe} onReply={()=>{}}>{body}</SwipeReply>:<View style={st.cap}>{body}</View>}</View>;
+}
