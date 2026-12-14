@@ -60,6 +60,8 @@ export default function TabsLayout() {
         />
       )}>
       {TABS.map((t) => <Tabs.Screen key={t.route} name={t.route} options={{ title: t.label }} />)}
+      {/* Fora da barra: abre pelo toque na notificação do aparelho. */}
+      <Tabs.Screen name="notificacoes" options={{ title: 'Notificações' }} />
     </Tabs></DiscoveryProvider>
   );
 }

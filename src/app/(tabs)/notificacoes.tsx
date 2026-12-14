@@ -44,7 +44,7 @@ export default function Notificacoes() {
       <View style={st.header}>
         <Enter kind="drop"><Icon name="bell" size={28} stroke={2.2} /></Enter>
         <Enter kind="drop" delay={30} style={{ flex: 1 }}><Text style={st.title} accessibilityRole="header" numberOfLines={1}>Notificações</Text></Enter>
-        {state.unread ? <Enter kind="drop" delay={60}><PressScale onPress={() => void state.markAll().catch((x) => setError(friendlyError(x)))} label="Marcar como lidas" style={st.readAll}><Text style={st.readAllText}>Marcar como lidas</Text></PressScale></Enter> : null}
+        {state.unread ? <Enter kind="drop" delay={60}><PressScale onPress={() => void state.markAll().catch((x) => setError(friendlyError(x)))} label="Marcar como lidas" style={st.readAll}><Text style={st.readAllText} numberOfLines={1}>Marcar lidas</Text></PressScale></Enter> : null}
       </View>
       {error || state.error ? <Text style={st.err}>{error || state.error}</Text> : null}
       <SectionList

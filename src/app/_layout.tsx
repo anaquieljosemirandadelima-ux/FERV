@@ -106,7 +106,7 @@ function Gate() {
         <Stack.Screen name="solicitacoes" />
         <Stack.Screen name="configuracoes" />
       </Stack.Protected>
-      <Stack.Protected guard={__DEV__}>
+      <Stack.Protected guard={__DEV__ || process.env.EXPO_PUBLIC_FERV_QA === '1'}>
         <Stack.Screen name="dev/anexos" />
         <Stack.Screen name="dev/abas" />
         <Stack.Screen name="dev/bolhas" />
