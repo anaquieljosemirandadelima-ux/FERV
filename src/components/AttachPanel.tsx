@@ -29,9 +29,12 @@ type Props = {
   onPickRecent: (id: string) => void;
   onAskPhotos: () => void;
   onClose: () => void;
+  /** Foto única: a próxima foto enviada só pode ser vista uma vez pelo contato. */
+  once?: boolean;
+  onToggleOnce?: () => void;
 };
 
-export function AttachPanel({ recents, photosPermission, onAction, onPickRecent, onAskPhotos, onClose }: Props) {
+export function AttachPanel({ recents, photosPermission, onAction, onPickRecent, onAskPhotos, onClose, once = false, onToggleOnce }: Props) {
   const y = useRef(new Animated.Value(24)).current;
   const op = useRef(new Animated.Value(0)).current;
 
@@ -65,6 +68,12 @@ export function AttachPanel({ recents, photosPermission, onAction, onPickRecent,
           </Pressable>
         ))}
       </View>
+      {onToggleOnce ? (
+        <Pressable onPress={onToggleOnce} accessibilityRole="switch" accessibilityState={{ checked: once }} accessibilityLabel="Visualização única" style={[st.once, once ? st.onceOn : null]} testID="attach-once">
+          <View style={[st.onceBadge, once ? { backgroundColor: C.ink } : null]}><Text style={[st.onceBadgeText, once ? { color: C.bg } : null]}>1</Text></View>
+          <Text style={st.onceText}>{once ? 'Próxima foto: visualização única' : 'Visualização única'}</Text>
+        </Pressable>
+      ) : null}
       {photosPermission === 'granted' ? (
         <View style={st.grid} testID="attach-grid" onLayout={(e) => setGridW(e.nativeEvent.layout.width)}>
           {shown.map((p) => (
@@ -96,6 +105,11 @@ const st = StyleSheet.create({
   cell: { backgroundColor: C.border, overflow: 'hidden' },
   img: { width: '100%', height: '100%' },
   empty: { padding: 16, fontFamily: F.regular, fontSize: 14, color: C.text3 },
+  once: { alignSelf: 'flex-start', marginHorizontal: 12, height: 36, paddingLeft: 6, paddingRight: 14, borderRadius: 18, borderWidth: 1.5, borderColor: C.border, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  onceOn: { borderColor: C.yellow, backgroundColor: '#FEF3C7' },
+  onceBadge: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: C.ink, alignItems: 'center', justifyContent: 'center' },
+  onceBadgeText: { fontFamily: F.bold, fontSize: 12, color: C.ink },
+  onceText: { fontFamily: F.semibold, fontSize: 14, color: C.ink },
   ask: { marginHorizontal: 12, marginBottom: 12, padding: 14, borderRadius: 16, backgroundColor: C.field },
   askText: { fontFamily: F.semibold, fontSize: 14, color: C.ink, textAlign: 'center' },
 });
