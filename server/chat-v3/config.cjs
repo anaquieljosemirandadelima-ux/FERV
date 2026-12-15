@@ -21,7 +21,8 @@ function createRuntime(config){
  const {createAdminHandler}=require('./admin-handler.cjs');
  const app=getApps().find(a=>a.name==='ferv-chat-v3')??initializeApp({credential:config.account?cert(config.account):applicationDefault(),projectId:config.projectId},'ferv-chat-v3');
  // REST em vez de gRPC: o servidor não usa escuta em tempo real, e sem carregar o gRPC a partida a frio cai vários segundos.
- const db=getFirestore(app);try{db.settings({preferRest:true});}catch{/* já configurado nesta instância */}
+ // No emulador o modo REST exige credencial padrão do Google; lá fica o gRPC.
+ const db=getFirestore(app);if(!process.env.FIRESTORE_EMULATOR_HOST)try{db.settings({preferRest:true});}catch{/* já configurado nesta instância */}
  return createAdminHandler({auth:getAuth(app),db,messaging:getMessaging(app),enabled:true,allowedOrigins:config.origins,deletionEnabled:config.deletionEnabled});
 }
 module.exports={loadConfig,createRuntime};
