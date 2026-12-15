@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, Text, TextInput, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { usePreviews } from '@/lib/chatPreview';
 import { watchAllPreferences, type Preferences } from '@/lib/chat';
@@ -14,10 +14,11 @@ import { TAB_BAR_SPACE, useTabBarSpace } from '@/components/TabBar';
 import { acceptedContacts, otherParty, requestTime, visibleRelations } from '@/lib/interactions';
 import { normalizeSearch } from '@/lib/discovery';
 import { watchRelationProfile } from '@/lib/social';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Conversas igual ao protótipo: título grande, botão de solicitações com contador, busca e lista com foto.
 export default function Conversas() {
+  const { C } = useTheme(); const st = useSt();
   const tabSpace = useTabBarSpace();
   const uid = useAuth().user?.uid ?? '', router = useRouter();
   const [prefs, setPrefs] = useState<Record<string, Preferences>>({}), [archived, setArchived] = useState(false), [q, setQ] = useState(''), [names, setNames] = useState<Record<string, string>>({});
@@ -89,12 +90,12 @@ export default function Conversas() {
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 4 },
   title: { fontFamily: F.heavy, fontSize: 32, letterSpacing: -0.8, color: C.ink },
   reqBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   badge: { position: 'absolute', top: -3, right: -3, minWidth: 22, height: 22, borderRadius: 11, backgroundColor: C.yellow, borderWidth: 2, borderColor: C.bg, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
-  badgeText: { fontFamily: F.heavy, fontSize: 12, color: C.ink },
+  badgeText: { fontFamily: F.heavy, fontSize: 12, color: C.onYellow },
   search: { marginTop: 10, marginHorizontal: 20, height: 46, borderRadius: 23, backgroundColor: C.field, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 16, paddingRight: 8 },
   input: { flex: 1, minWidth: 0, fontFamily: F.regular, fontSize: 16, color: C.ink, height: 46 },
   clear: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.borderStrong, alignItems: 'center', justifyContent: 'center' },
@@ -103,8 +104,8 @@ const st = StyleSheet.create({
   emptyTitle: { marginTop: 6, fontFamily: F.heavy, fontSize: 18, color: C.ink, textAlign: 'center' },
   emptyText: { fontFamily: F.regular, fontSize: 15, lineHeight: 22, color: C.text2, textAlign: 'center' },
   emptyCta: { marginTop: 8, height: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: C.yellow, justifyContent: 'center' },
-  emptyCtaText: { fontFamily: F.heavy, fontSize: 15, color: C.ink },
+  emptyCtaText: { fontFamily: F.heavy, fontSize: 15, color: C.onYellow },
   archived: { marginTop: 14, alignSelf: 'center', height: 40, paddingHorizontal: 16, borderRadius: 20, backgroundColor: C.field, flexDirection: 'row', alignItems: 'center', gap: 8 },
   archivedText: { fontFamily: F.bold, fontSize: 14, color: C.text2 },
   err: { position: 'absolute', bottom: TAB_BAR_SPACE + 20, left: 20, right: 20, fontFamily: F.regular, fontSize: 13, color: C.danger, textAlign: 'center' },
-});
+}));

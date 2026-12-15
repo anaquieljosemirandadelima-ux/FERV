@@ -15,12 +15,13 @@ import { reportProfile, sendLike, watchRelationProfile } from '@/lib/social';
 import { cardPhoto, type PublicProfile } from '@/lib/profile';
 import { serverNow } from '@/lib/serverClock';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 const SHOW_MS = 5000;
 
 // Visualizador de status (tela 10 do protótipo): barras de progresso, autor, pausa, menu, responder e curtir.
 export default function StatusViewer() {
+  const { C } = useTheme(); const st = useSt();
   const params = useLocalSearchParams<{ uid: string; list?: string }>();
   const router = useRouter(), insets = useSafeAreaInsets(), me = useAuth().user?.uid ?? '';
   const people = (typeof params.list === 'string' && params.list ? params.list.split(',') : [String(params.uid ?? '')]).filter(Boolean);
@@ -62,7 +63,7 @@ export default function StatusViewer() {
       <StatusBar style="light" />
       {!items ? <ActivityIndicator color="#FFFFFF" style={{ flex: 1 }} /> : !item ? <View style={st.center}><Text style={st.textItem}>Nenhum status ativo.</Text></View>
         : item.kind === 'image' && item.image ? <Image source={{ uri: item.image }} style={StyleSheet.absoluteFill} contentFit="contain" accessibilityLabel={'Status de ' + name} />
-          : <View style={[StyleSheet.absoluteFill, st.center, { backgroundColor: item.color }]}><Text style={[st.textItem, item.color === '#FACC15' ? { color: C.ink } : null]}>{item.text}</Text></View>}
+          : <View style={[StyleSheet.absoluteFill, st.center, { backgroundColor: item.color }]}><Text style={[st.textItem, item.color === '#FACC15' ? { color: C.onYellow } : null]}>{item.text}</Text></View>}
       {item?.kind === 'image' && item.text ? <Text style={[st.caption, { bottom: insets.bottom + 120 }]}>{item.text}</Text> : null}
       <Pressable style={[st.tap, { left: 0 }]} onPress={prev} accessibilityLabel="Anterior" />
       <Pressable style={[st.tap, { right: 0 }]} onPress={next} accessibilityLabel="Próximo" />
@@ -103,10 +104,12 @@ export default function StatusViewer() {
 }
 
 function MenuRow({ label, danger, onPress }: { label: string; danger?: boolean; onPress: () => void }) {
-  return <PressScale onPress={onPress} label={label} style={st.menuRow}><Text style={[st.menuText, danger ? { color: '#B91C1C' } : null]}>{label}</Text></PressScale>;
+  const { C } = useTheme();
+  const st = useSt();
+  return <PressScale onPress={onPress} label={label} style={st.menuRow}><Text style={[st.menuText, danger ? { color: C.danger } : null]}>{label}</Text></PressScale>;
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   root: { flex: 1, backgroundColor: '#000000' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 },
   textItem: { fontFamily: F.heavy, fontSize: 28, lineHeight: 36, color: '#FFFFFF', textAlign: 'center' },
@@ -122,7 +125,7 @@ const st = StyleSheet.create({
   name: { fontFamily: F.heavy, fontSize: 16, color: '#FFFFFF' },
   ago: { fontFamily: F.regular, fontSize: 13, color: '#FFFFFF' },
   btn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  menu: { alignSelf: 'flex-end', minWidth: 210, borderRadius: 18, backgroundColor: '#FFFFFF', padding: 6 },
+  menu: { alignSelf: 'flex-end', minWidth: 210, borderRadius: 18, backgroundColor: C.surface, padding: 6 },
   menuRow: { height: 46, paddingHorizontal: 12, justifyContent: 'center' },
   menuText: { fontFamily: F.semibold, fontSize: 16, color: C.ink },
   bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: 12, gap: 14 },
@@ -135,4 +138,4 @@ const st = StyleSheet.create({
   like: { width: 50, height: 50, borderRadius: 25, backgroundColor: 'rgba(255,255,255,.18)', alignItems: 'center', justifyContent: 'center' },
   toast: { position: 'absolute', alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, backgroundColor: 'rgba(17,24,39,.9)' },
   toastText: { fontFamily: F.semibold, fontSize: 14, color: '#FFFFFF' },
-});
+}));

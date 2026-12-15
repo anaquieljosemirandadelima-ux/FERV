@@ -3,12 +3,13 @@ import { Image } from 'expo-image';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { Icon } from './Icon';
 import { PressScale } from './ui';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Cartão de foto com degradê, nome e coração (Perto e Curtidas do protótipo).
 export function PhotoTile({ width, height, name, photo, detail, liked, onOpen, onLike, big }: {
   width: number; height: number; name: string; photo: string | null; detail?: string; liked: boolean; onOpen: () => void; onLike: () => void; big?: boolean;
 }) {
+  const { C } = useTheme(); const st = useSt();
   const heart = big ? 40 : 32;
   return (
     <PressScale onPress={onOpen} label={'Ver perfil de ' + name} style={[st.tile, { width, height, borderRadius: big ? 20 : 18 }]}>
@@ -23,13 +24,13 @@ export function PhotoTile({ width, height, name, photo, detail, liked, onOpen, o
         {detail ? <View style={st.row}><Icon name="pin" size={14} color="#FFFFFF" stroke={2.2} /><Text style={st.detail} numberOfLines={1}>{detail}</Text></View> : null}
       </View>
       <PressScale onPress={onLike} label={(liked ? 'Descurtir ' : 'Curtir ') + name} style={[st.heart, { width: heart, height: heart, borderRadius: heart / 2, right: big ? 10 : 8, bottom: big ? 12 : 10, backgroundColor: liked ? C.yellow : 'rgba(255,255,255,.85)' }]}>
-        <Svg width={big ? 20 : 18} height={big ? 20 : 18} viewBox="0 0 24 24"><Path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 8 2.8C20 15 12 20 12 20z" fill={liked ? C.ink : 'none'} stroke={C.ink} strokeWidth={2.2} strokeLinejoin="round" /></Svg>
+        <Svg width={big ? 20 : 18} height={big ? 20 : 18} viewBox="0 0 24 24"><Path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 8 2.8C20 15 12 20 12 20z" fill={liked ? C.onYellow : 'none'} stroke={C.onYellow} strokeWidth={2.2} strokeLinejoin="round" /></Svg>
       </PressScale>
     </PressScale>
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   tile: { overflow: 'hidden', backgroundColor: C.border },
   noPhoto: { alignItems: 'center', justifyContent: 'center' },
   shade: { position: 'absolute', left: 0, right: 0, bottom: 0 },
@@ -38,4 +39,4 @@ const st = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   detail: { fontFamily: F.regular, fontSize: 13, color: '#FFFFFF', flexShrink: 1 },
   heart: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
-});
+}));

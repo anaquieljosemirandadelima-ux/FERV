@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Modal, ScrollView, Text, View } from 'react-native';
 import { Icon } from './Icon';
 import { Enter } from './Motion';
 import { PressScale, Screen } from './ui';
 import { DEFAULT_FILTERS, type NearbyFilters } from '@/lib/discovery';
 import { RADII } from '@/lib/social';
 import { BODY_TYPES, LOOKING_FOR, STYLES } from '@/lib/profile';
-import { C, F } from '@/theme';
+import { F, makeStyles, useTheme } from '@/theme';
 
 const AGES: [number, number, string][] = [[18, 100, 'Todas'], [18, 25, '18 – 25'], [26, 35, '26 – 35'], [36, 45, '36 – 45'], [46, 100, '46+']];
 export const DEFAULT_RADIUS = 25;
@@ -15,6 +15,7 @@ export const DEFAULT_RADIUS = 25;
 export function FiltersModal({ open, filters, radius, onClose, onApply }: {
   open: boolean; filters: NearbyFilters; radius: number; onClose: () => void; onApply: (f: NearbyFilters, radius: number) => void;
 }) {
+  const st = useSt();
   const [f, setF] = useState(filters), [r, setR] = useState(radius);
   useEffect(() => { if (open) { setF(filters); setR(radius); } }, [open, filters, radius]);
   const set = (p: Partial<NearbyFilters>) => setF((x) => ({ ...x, ...p }));
@@ -60,6 +61,7 @@ export function FiltersModal({ open, filters, radius, onClose, onApply }: {
 }
 
 function Section({ title, value, delay, children }: { title: string; value?: string; delay: number; children: React.ReactNode }) {
+  const st = useSt();
   return (
     <Enter kind="rise" delay={delay} style={{ marginTop: 22 }}>
       <View style={st.row}><Text style={st.sTitle}>{title}</Text>{value ? <Text style={st.sValue}>{value}</Text> : null}</View>
@@ -69,19 +71,21 @@ function Section({ title, value, delay, children }: { title: string; value?: str
 }
 
 export function Pill({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  const { C } = useTheme();
+  const st = useSt();
   return (
     <PressScale onPress={onPress} label={label} style={[st.pill, on ? st.pillOn : null]}>
-      <Text style={[st.pillText, on ? { fontFamily: F.bold } : null]}>{label}</Text>
+      <Text style={[st.pillText, on ? { fontFamily: F.bold, color: C.onYellow } : null]}>{label}</Text>
     </PressScale>
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingRight: 16, paddingLeft: 6, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', gap: 4 },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, fontFamily: F.heavy, fontSize: 22, letterSpacing: -0.4, color: C.ink },
   reset: { height: 44, justifyContent: 'center' },
-  resetText: { fontFamily: F.bold, fontSize: 16, color: '#A16207' },
+  resetText: { fontFamily: F.bold, fontSize: 16, color: C.amber },
   body: { paddingHorizontal: 22, paddingBottom: 20 },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' },
   sTitle: { fontFamily: F.bold, fontSize: 17, color: C.ink },
@@ -92,5 +96,5 @@ const st = StyleSheet.create({
   pillText: { fontFamily: F.medium, fontSize: 16, color: C.ink },
   footer: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 16 },
   cta: { height: 58, borderRadius: 29, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center', shadowColor: C.yellowDark, shadowOpacity: 0.3, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
-  ctaText: { fontFamily: F.heavy, fontSize: 18, color: C.ink },
-});
+  ctaText: { fontFamily: F.heavy, fontSize: 18, color: C.onYellow },
+}));

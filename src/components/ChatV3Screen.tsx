@@ -3,7 +3,7 @@ import {warmServer} from '@/lib/serverClock';
 import {diag} from '@/lib/diagLog';
 import type React from 'react';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {AppState,FlatList,Linking,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,StyleSheet,Text,TextInput,View,type NativeScrollEvent,type NativeSyntheticEvent} from 'react-native';
+import {AppState,FlatList,Linking,KeyboardAvoidingView,Modal,Platform,Pressable,ScrollView,Text,TextInput,View,type NativeScrollEvent,type NativeSyntheticEvent} from 'react-native';
 import {useRouter} from 'expo-router';
 import {Image} from 'expo-image';
 import {useAuth} from '@/context/AuthProvider';
@@ -34,7 +34,7 @@ import {watchRelationProfile} from '@/lib/social';
 import {rememberPerson,recallPerson} from '@/lib/personCache';
 import {friendlyError} from '@/lib/errors';
 import {peerFromId} from '@/lib/chatIds';
-import {C,F,T} from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 type Link={signingPublicKey:string;expiresAt:number};
 type Remote={device:RemoteDevice;verified:boolean;code:string};
 // Mensagem digitada que ainda não foi gravada no histórico cifrado (aparece na hora, como no WhatsApp).
@@ -59,6 +59,7 @@ function withReaction(map:LocalChatMessage['reactions'],who:string,emoji:string)
 // Conversa igual ao protótipo aprovado. Segurança: criptografia por aparelho; o aparelho do contato é confiado
 // automaticamente na primeira vez (como no WhatsApp). Se a chave mudar depois, o envio trava e a pessoa é avisada.
 export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
+  const { C, T } = useTheme(); const st = useSt();
  // Ao abrir a conversa o servidor já acorda (o 1º envio não espera os ~5 s de partida a frio).
  useEffect(()=>{void warmServer();},[]);
  const uid=useAuth().user?.uid??'',router=useRouter(),scale=TEXT_SCALE[useSettings().textSize];
@@ -269,7 +270,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
    {showDay?<Text style={st.day}>{day}</Text>:null}
    <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,{justifyContent:'flex-end'}]}><View style={[st.bubble,st.cap,st.mine]}>
     {o.reply?<View style={[st.quote,st.quoteMine]}><Text style={st.quoteName} numberOfLines={1}>{o.reply.from===uid?'Você':name||'Contato'}</Text><Text style={st.quoteText} numberOfLines={2}>{o.reply.text}</Text></View>:null}
-    <View style={st.textRow}>{o.media?<View style={{flexDirection:'row',alignItems:'center',gap:8}}><Icon name={o.media.mime.startsWith('image/')?'img':o.media.mime.startsWith('audio/')?'mic':o.media.mime.startsWith('video/')?'video':'file'} size={18}/><Text style={st.text}>{o.text}</Text>{o.failed?null:<Text style={st.waiting}>Enviando…</Text>}</View>:<Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{o.text}</Text>}<View style={st.meta}><Text style={[st.time,{color:'#92400E'}]}>{hhmm(o.createdAt)}</Text><Icon name={o.failed?'info':'clock'} size={14} color={o.failed?C.danger:'#92400E'} stroke={2.2}/></View></View>
+    <View style={st.textRow}>{o.media?<View style={{flexDirection:'row',alignItems:'center',gap:8}}><Icon name={o.media.mime.startsWith('image/')?'img':o.media.mime.startsWith('audio/')?'mic':o.media.mime.startsWith('video/')?'video':'file'} size={18}/><Text style={st.text}>{o.text}</Text>{o.failed?null:<Text style={st.waiting}>Enviando…</Text>}</View>:<Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null]} selectable>{o.text}</Text>}<View style={st.meta}><Text style={[st.time,{color:C.amberInk}]}>{hhmm(o.createdAt)}</Text><Icon name={o.failed?'info':'clock'} size={14} color={o.failed?C.danger:C.amberInk} stroke={2.2}/></View></View>
     {o.failed?<Pressable onPress={()=>void (o.media?uploadFile(o):deliver(o))} accessibilityRole="button"><Text style={st.retry}>Não enviada · {o.failed} · tocar para repetir</Text></Pressable>:null}
    </View></Enter></View>;}
   const row=item.row,mine=row.from===uid;
@@ -292,7 +293,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
     {row.media.transport==='p2p'?<><SmallBtn label={mine?'Transmitir':'Receber'} onPress={()=>setDirectConfirm(row.media!.mediaId)}/><SmallBtn label="Apagar cópia" onPress={()=>void act(async()=>{await runtime!.removeDirectLocal(row.media!);setStatus('Cópia local apagada.');})}/></>:null}
     {mine&&row.media.transport!=='p2p'?<SmallBtn label="Remover do servidor" onPress={()=>void act(async()=>{await runtime!.removeMedia(row.media!);setStatus('Arquivo removido do servidor. Cópias salvas não são apagadas.');})}/>:null}</View>
     {directConfirm===row.media.mediaId?<View style={{gap:6}}><Text style={st.fileMeta}>O outro aparelho precisa estar com a conversa aberta. A conexão direta pode revelar seu IP ao contato.</Text><SmallBtn label="Confirmar conexão direta" onPress={()=>void transfer(row.media!,mine)}/></View>:null}</View>:null}
-   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':row.status==='delivered'?'checks':'check'} size={row.status==='delivered'?16:14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
+   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:C.amberInk}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':row.status==='delivered'?'checks':'check'} size={row.status==='delivered'?16:14} color={row.status==='pending'?C.amberInk:C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
   </View>}</Pressable>
    {reacted?<Pressable onPress={()=>{if(row.reactions?.[uid])void react(row,row.reactions[uid]);}} style={[st.reaction,mine?{right:10}:{left:10}]} accessibilityRole="button" accessibilityLabel={row.reactions?.[uid]?'Remover reação '+row.reactions[uid]:'Reação '+reactionText}><Text style={st.reactionText}>{reactionText}</Text></Pressable>:null}
    </View>
@@ -306,7 +307,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   <PressScale onPress={()=>router.canGoBack()?router.back():router.replace('/(tabs)/conversas')} label="Voltar" style={st.icon}><Icon name="back" size={26} stroke={2.2}/></PressScale>
   <Pressable onPress={()=>peer&&router.push({pathname:'/pessoa/[uid]',params:{uid:peer}})} style={st.who} accessibilityRole="button" accessibilityLabel={'Ver perfil de '+(name||'contato')}>
    <View>{photo?<Image source={{uri:photo}} style={st.avatar} contentFit="cover" transition={150}/>:<View style={[st.avatar,st.noPhoto]}><Icon name="user" size={22} color={C.muted}/></View>}{online?<View style={st.dot}/>:null}</View>
-   <View style={{flex:1,minWidth:0}}>{name?<Text style={st.name} numberOfLines={1}>{name}</Text>:<View style={st.namePh}/>}<Text style={[st.presence,online?{color:'#16A34A',fontFamily:F.bold}:null]} numberOfLines={1}>{presence}</Text></View>
+   <View style={{flex:1,minWidth:0}}>{name?<Text style={st.name} numberOfLines={1}>{name}</Text>:<View style={st.namePh}/>}<Text style={[st.presence,online?{color:C.onlineText,fontFamily:F.bold}:null]} numberOfLines={1}>{presence}</Text></View>
   </Pressable>
   <PressScale onPress={()=>setCall({mode:'video',n:Date.now()})} disabled={!ready} label="Chamada de vídeo" style={[st.icon,!ready?{opacity:.4}:null]}><Icon name="video" size={24}/></PressScale>
   <PressScale onPress={()=>setOptions(v=>!v)} label="Mais opções" style={[st.more,options?{backgroundColor:C.field}:null]}><View style={st.dots}>{[0,1,2].map(i=><View key={i} style={st.dotSm}/>)}</View></PressScale>
@@ -335,7 +336,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   <View style={st.composer}>
    <PressScale onPress={()=>setAttach(v=>!v)} label={attach?'Fechar anexos':'Anexar'} style={st.icon}><Icon name={attach?'x':'plus'} size={26} stroke={2.2}/></PressScale>
    <View style={st.inputBox}><Icon name="smile" size={22} color={C.text2}/><TextInput ref={input} value={draft} onChangeText={setDraft} maxLength={2000} multiline placeholder="Mensagem" placeholderTextColor={C.muted} style={st.input} onFocus={()=>setAttach(false)} accessibilityLabel="Mensagem"/></View>
-   {draft.trim()?<Enter kind="pop"><PressScale onPress={()=>send(draft)} label="Enviar" style={st.sendBtn}><Icon name="send" size={22} stroke={2.2}/></PressScale></Enter>
+   {draft.trim()?<Enter kind="pop"><PressScale onPress={()=>send(draft)} label="Enviar" style={st.sendBtn}><Icon name="send" size={22} stroke={2.2} color={C.onYellow}/></PressScale></Enter>
    :<VoiceButton disabled={false} onError={setError} onSend={async f=>{sendFile(f);}}/>}
   </View>
   {attach?<AttachPanel recents={recents} photosPermission={photos} onAction={onAttach} once={onceNext} onToggleOnce={()=>setOnceNext(v=>!v)} onPickRecent={rid=>void readRecent(rid).then(f=>sendFile(f,onceNext)).catch(e=>setError(friendlyError(e)))} onAskPhotos={()=>{if(photos==='denied')void Linking.openSettings();else void loadRecents(true);}} onClose={()=>setAttach(false)}/>:null}
@@ -359,7 +360,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  <Modal visible={!!sel} transparent animationType="fade" onRequestClose={()=>setSel(null)}>
   <Pressable style={st.selBg} onPress={()=>setSel(null)} accessibilityLabel="Fechar"/>
   {sel?<View pointerEvents="box-none" style={[st.selWrap,{top:Math.max(80,sel.top-130),alignItems:sel.row.from===uid?'flex-end':'flex-start'}]}>
-   <Enter kind="pop" duration={160} style={st.reactBar}><View accessibilityRole="toolbar" accessibilityLabel="Reagir à mensagem" style={{flexDirection:'row'}}>{REACTIONS.map(e=>{const on=sel.row.reactions?.[uid]===e;return <Pressable key={e} onPress={()=>void react(sel.row,e)} style={[st.reactBtn,on?{backgroundColor:'#FEF3C7'}:null]} accessibilityRole="button" accessibilityLabel={'Reagir com '+REACTION_NAMES[e]} accessibilityState={{selected:on}}><Text style={st.reactEmoji}>{e}</Text></Pressable>;})}</View></Enter>
+   <Enter kind="pop" duration={160} style={st.reactBar}><View accessibilityRole="toolbar" accessibilityLabel="Reagir à mensagem" style={{flexDirection:'row'}}>{REACTIONS.map(e=>{const on=sel.row.reactions?.[uid]===e;return <Pressable key={e} onPress={()=>void react(sel.row,e)} style={[st.reactBtn,on?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="button" accessibilityLabel={'Reagir com '+REACTION_NAMES[e]} accessibilityState={{selected:on}}><Text style={st.reactEmoji}>{e}</Text></Pressable>;})}</View></Enter>
    <Enter kind="rise" delay={40} style={st.selMenu}>
     {sel.row.once&&sel.row.from!==uid&&!sel.row.opened&&sel.row.media?<Pressable onPress={()=>openOnce(sel.row)} style={({pressed})=>[st.menuItem,pressed?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="menuitem"><View style={st.menuIcon}><Icon name="eye" size={18}/></View><Text style={st.menuText}>Ver foto</Text></Pressable>:null}
     <Pressable onPress={()=>{const r=sel.row;setSel(null);startReply(r);}} style={({pressed})=>[st.menuItem,pressed?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="menuitem"><View style={st.menuIcon}><Icon name="reply" size={18}/></View><Text style={st.menuText}>Responder</Text></Pressable>
@@ -374,8 +375,9 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  </Sheet>
  <MediaPreview value={preview} onClose={()=>setPreview(null)}/></Screen>;
 }
-function SmallBtn({label,onPress}:{label:string;onPress:()=>void}){return <PressScale onPress={onPress} label={label} style={st.small}><Text style={st.smallText}>{label}</Text></PressScale>;}
-const st=StyleSheet.create({
+function SmallBtn({label,onPress}:{label:string;onPress:()=>void}){
+  const st = useSt();return <PressScale onPress={onPress} label={label} style={st.small}><Text style={st.smallText}>{label}</Text></PressScale>;}
+const useSt=makeStyles(({ C }) => ({
  header:{paddingTop:14,paddingBottom:8,paddingHorizontal:6,flexDirection:'row',alignItems:'center',gap:6,borderBottomWidth:1,borderColor:C.line},
  icon:{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center'},
  more:{width:40,height:44,borderRadius:20,alignItems:'center',justifyContent:'center'},
@@ -385,10 +387,10 @@ const st=StyleSheet.create({
  dot:{position:'absolute',right:-1,bottom:-1,width:14,height:14,borderRadius:7,backgroundColor:C.online,borderWidth:2.5,borderColor:C.bg},
  name:{fontFamily:F.heavy,fontSize:17,color:C.ink},namePh:{width:120,height:16,borderRadius:8,backgroundColor:C.field,marginVertical:2},
  notices:{paddingHorizontal:12,paddingTop:6,gap:6},
- toEnd:{position:'absolute',right:14,bottom:84,width:40,height:40,borderRadius:20,backgroundColor:C.bg,borderWidth:1,borderColor:C.line,alignItems:'center',justifyContent:'center',elevation:4,shadowColor:C.ink,shadowOpacity:.12,shadowRadius:8,shadowOffset:{width:0,height:3}},presence:{fontFamily:F.regular,fontSize:13,color:C.text2},
+ toEnd:{position:'absolute',right:14,bottom:84,width:40,height:40,borderRadius:20,backgroundColor:C.surface,borderWidth:1,borderColor:C.line,alignItems:'center',justifyContent:'center',elevation:4,shadowColor: C.shadow,shadowOpacity:.12,shadowRadius:8,shadowOffset:{width:0,height:3}},presence:{fontFamily:F.regular,fontSize:13,color:C.text2},
  backdrop:{position:'absolute',left:0,right:0,top:0,bottom:0,zIndex:5},
  menuAnchor:{height:0,zIndex:6},
- menu:{position:'absolute',right:10,top:4,width:240,padding:6,borderRadius:22,borderWidth:1,borderColor:C.line,backgroundColor:C.bg,shadowColor:C.ink,shadowOpacity:.16,shadowRadius:22,shadowOffset:{width:0,height:8},elevation:10},
+ menu:{position:'absolute',right:10,top:4,width:240,padding:6,borderRadius:22,borderWidth:1,borderColor:C.line,backgroundColor:C.surface,shadowColor: C.shadow,shadowOpacity:.16,shadowRadius:22,shadowOffset:{width:0,height:8},elevation:10},
  menuItem:{height:48,borderRadius:14,flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:8},
  menuIcon:{width:32,height:32,borderRadius:10,backgroundColor:C.yellowSoft,alignItems:'center',justifyContent:'center'},
  menuText:{fontFamily:F.semibold,fontSize:15,color:C.ink},
@@ -400,28 +402,28 @@ const st=StyleSheet.create({
  alertText:{fontFamily:F.regular,fontSize:14,lineHeight:20,color:C.danger},
  alertBtn:{alignSelf:'flex-start',height:34,paddingHorizontal:14,borderRadius:17,backgroundColor:C.bg,justifyContent:'center'},
  alertBtnText:{fontFamily:F.bold,fontSize:13,color:C.danger},
- card:{gap:10,padding:16,borderRadius:20,borderWidth:1,borderColor:C.line,backgroundColor:'#FEFCE8'},
+ card:{gap:10,padding:16,borderRadius:20,borderWidth:1,borderColor:C.line,backgroundColor:C.notice},
  cardTitle:{fontFamily:F.heavy,fontSize:17,color:C.ink},cardText:{fontFamily:F.regular,fontSize:14,lineHeight:20,color:C.text2},
  line:{flexDirection:'row'},
- quote:{borderLeftWidth:3,borderLeftColor:C.yellow,backgroundColor:'rgba(0,0,0,.05)',borderRadius:8,paddingHorizontal:8,paddingVertical:5,gap:1},
- quoteMine:{borderLeftColor:'#92400E',backgroundColor:'rgba(146,64,14,.08)'},
- quoteName:{fontFamily:F.bold,fontSize:12,color:'#92400E'},
+ quote:{borderLeftWidth:3,borderLeftColor:C.yellow,backgroundColor:C.shade,borderRadius:8,paddingHorizontal:8,paddingVertical:5,gap:1},
+ quoteMine:{borderLeftColor:C.amberInk,backgroundColor:C.amberWash},
+ quoteName:{fontFamily:F.bold,fontSize:12,color:C.amberInk},
  quoteText:{fontFamily:F.regular,fontSize:13,color:C.text2},
  replyBar:{flexDirection:'row',alignItems:'center',gap:10,marginHorizontal:12,marginBottom:6,paddingLeft:10,paddingRight:6,paddingVertical:6,borderLeftWidth:3,borderLeftColor:C.yellow,backgroundColor:C.field,borderRadius:12},
  replyX:{width:30,height:30,borderRadius:15,alignItems:'center',justifyContent:'center'},
  swipe:{maxWidth:'80%'},cap:{maxWidth:'80%'},
  bubble:{minWidth:90,paddingHorizontal:12,paddingVertical:8,gap:4},
- mine:{backgroundColor:'#FDE68A',borderRadius:18,borderTopRightRadius:6},
- theirs:{backgroundColor:C.field,borderRadius:18,borderTopLeftRadius:6},
+ mine:{backgroundColor:C.bubbleMine,borderRadius:18,borderTopRightRadius:6},
+ theirs:{backgroundColor:C.bubbleIn,borderRadius:18,borderTopLeftRadius:6},
  textRow:{flexDirection:'row',flexWrap:'wrap',alignItems:'flex-end',justifyContent:'flex-end',gap:10},
  text:{flexGrow:1,flexShrink:1,fontFamily:F.regular,fontSize:16,lineHeight:22,color:C.ink},
  meta:{flexDirection:'row',alignItems:'center',gap:3},time:{fontFamily:F.regular,fontSize:11,color:C.text3},
  retry:{fontFamily:F.bold,fontSize:12,color:C.danger},
- waiting:{fontFamily:F.medium,fontSize:12,color:'#92400E',opacity:.75},
- fileRow:{flexDirection:'row',alignItems:'center',gap:10},fileIcon:{width:40,height:40,borderRadius:12,backgroundColor:'rgba(255,255,255,.7)',alignItems:'center',justifyContent:'center'},
+ waiting:{fontFamily:F.medium,fontSize:12,color:C.amberInk,opacity:.75},
+ fileRow:{flexDirection:'row',alignItems:'center',gap:10},fileIcon:{width:40,height:40,borderRadius:12,backgroundColor:C.glass,alignItems:'center',justifyContent:'center'},
  fileName:{fontFamily:F.bold,fontSize:15,color:C.ink},fileMeta:{fontFamily:F.regular,fontSize:12,color:C.text3},
  fileActions:{flexDirection:'row',flexWrap:'wrap',gap:6},
- small:{height:32,paddingHorizontal:12,borderRadius:16,backgroundColor:'rgba(255,255,255,.85)',justifyContent:'center'},smallText:{fontFamily:F.bold,fontSize:13,color:C.ink},
+ small:{height:32,paddingHorizontal:12,borderRadius:16,backgroundColor:C.glassStrong,justifyContent:'center'},smallText:{fontFamily:F.bold,fontSize:13,color:C.ink},
  composerWrap:{borderTopWidth:1,borderColor:C.line,paddingTop:8,paddingBottom:8,gap:8,backgroundColor:C.bg},
  quick:{gap:6,paddingHorizontal:10},quickChip:{height:36,paddingHorizontal:14,borderRadius:18,borderWidth:1,borderColor:C.border,backgroundColor:C.bg,justifyContent:'center'},quickText:{fontFamily:F.semibold,fontSize:14,color:C.ink},
  composer:{flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:10},
@@ -431,16 +433,16 @@ const st=StyleSheet.create({
  input:{flex:1,minHeight:46,maxHeight:110,paddingVertical:12,fontFamily:F.regular,fontSize:16,color:C.ink},
  sendBtn:{width:50,height:50,borderRadius:25,backgroundColor:C.yellow,alignItems:'center',justifyContent:'center'},
  sheetBg:{flex:1,backgroundColor:C.overlay},
- sheet:{backgroundColor:C.bg,borderTopLeftRadius:28,borderTopRightRadius:28,paddingHorizontal:20,paddingTop:12,paddingBottom:34,gap:12},
+ sheet:{backgroundColor:C.surface,borderTopLeftRadius:28,borderTopRightRadius:28,paddingHorizontal:20,paddingTop:12,paddingBottom:34,gap:12},
  grip:{alignSelf:'center',width:40,height:5,borderRadius:3,backgroundColor:C.borderStrong},
  sheetTitle:{fontFamily:F.heavy,fontSize:20,color:C.ink},
  selBg:{position:'absolute',left:0,right:0,top:0,bottom:0,backgroundColor:'rgba(17,24,39,.35)'},
  selWrap:{position:'absolute',left:12,right:12,gap:8},
- reactBar:{backgroundColor:'#FFFFFF',borderRadius:30,paddingVertical:5,paddingHorizontal:6,shadowColor:'#111827',shadowOpacity:.22,shadowRadius:16,shadowOffset:{width:0,height:12},elevation:12},
+ reactBar:{backgroundColor:C.surface,borderRadius:30,paddingVertical:5,paddingHorizontal:6,shadowColor:C.shadow,shadowOpacity:.22,shadowRadius:16,shadowOffset:{width:0,height:12},elevation:12},
  reactBtn:{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center'},
  reactEmoji:{fontSize:26,lineHeight:32},
- selMenu:{width:220,padding:6,borderRadius:22,backgroundColor:C.bg,shadowColor:C.ink,shadowOpacity:.16,shadowRadius:22,shadowOffset:{width:0,height:8},elevation:10},
- reaction:{position:'absolute',bottom:0,height:26,minWidth:32,paddingHorizontal:6,borderRadius:13,borderWidth:2,borderColor:'#FFFFFF',backgroundColor:'#F3F4F6',alignItems:'center',justifyContent:'center',shadowColor:'#111827',shadowOpacity:.15,shadowRadius:6,shadowOffset:{width:0,height:2},elevation:3},
+ selMenu:{width:220,padding:6,borderRadius:22,backgroundColor:C.surface,shadowColor: C.shadow,shadowOpacity:.16,shadowRadius:22,shadowOffset:{width:0,height:8},elevation:10},
+ reaction:{position:'absolute',bottom:0,height:26,minWidth:32,paddingHorizontal:6,borderRadius:13,borderWidth:2,borderColor:C.bg,backgroundColor:C.field,alignItems:'center',justifyContent:'center',shadowColor:C.shadow,shadowOpacity:.15,shadowRadius:6,shadowOffset:{width:0,height:2},elevation:3},
  reactionText:{fontSize:15,lineHeight:19},
  once:{width:220,height:100,borderRadius:18,backgroundColor:'#111827',alignItems:'center',justifyContent:'center',gap:2,overflow:'hidden'},
  onceOpened:{height:72,backgroundColor:'#374151'},
@@ -450,10 +452,11 @@ const st=StyleSheet.create({
  onceTime:{fontFamily:F.regular,fontSize:11,color:'#E5E7EB'},
  copyBox:{fontFamily:F.regular,fontSize:16,lineHeight:22,color:C.ink,padding:12,borderRadius:14,backgroundColor:C.field},
  code:{fontFamily:F.bold,fontSize:18,letterSpacing:1,color:C.ink,textAlign:'center',paddingVertical:8,backgroundColor:C.field,borderRadius:14,overflow:'hidden'},
-});
+}));
 
 /** Só para a galeria de QA: mesmo balão de texto do chat, com os mesmos estilos e o mesmo gesto. */
 export function DemoBubble({mine,text,time,status,swipe=true}:{mine:boolean;text:string;time:string;status?:'pending'|'sent'|'delivered';swipe?:boolean}){
- const body=<View style={[st.bubble,mine?st.mine:st.theirs]}><View style={st.textRow}><Text style={st.text}>{text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{time}</Text>{mine?<Icon name={status==='pending'?'clock':status==='delivered'?'checks':'check'} size={status==='delivered'?16:14} color={status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View></View>;
+  const { C } = useTheme(); const st = useSt();
+ const body=<View style={[st.bubble,mine?st.mine:st.theirs]}><View style={st.textRow}><Text style={st.text}>{text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:C.amberInk}:null]}>{time}</Text>{mine?<Icon name={status==='pending'?'clock':status==='delivered'?'checks':'check'} size={status==='delivered'?16:14} color={status==='pending'?C.amberInk:C.ink} stroke={2.2}/>:null}</View></View></View>;
  return <View style={[st.line,mine?{justifyContent:'flex-end'}:null,{paddingHorizontal:12,marginVertical:3}]}>{swipe?<SwipeReply style={st.swipe} onReply={()=>{}}>{body}</SwipeReply>:<View style={st.cap}>{body}</View>}</View>;
 }

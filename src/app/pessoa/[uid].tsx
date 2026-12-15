@@ -20,10 +20,11 @@ import { loadNearbyPresence, type NearbySeen } from '@/lib/nearbyPresence';
 import { seenText } from '@/lib/notificationState';
 import { VerifiedBadge } from '@/components/ProfileBadges';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // "Perfil de outra pessoa" igual ao protótipo: foto grande, Conversar / vídeo / curtir, sobre mim, medidas, procura e interesses.
 export default function Pessoa() {
+  const { C } = useTheme(); const st = useSt();
   const { uid: raw } = useLocalSearchParams<{ uid: string }>(), other = typeof raw === 'string' ? raw : '';
   const me = useAuth().user?.uid ?? '', router = useRouter(), insets = useSafeAreaInsets();
   const cached = recallPerson(other);
@@ -122,11 +123,11 @@ export default function Pessoa() {
           {photos.length > 1 ? <View style={st.counter} pointerEvents="none"><Icon name="img" size={16} color="#FFFFFF" /><Text style={st.counterText}>{Math.min(page + 1, photos.length)}/{photos.length}</Text></View> : null}
         </View>
         {menu && !self ? <Enter kind="drop" style={st.menu}><PersonActions uid={me} other={other} favorite={fav} onBlocked={back} /></Enter> : null}
-        {self ? <Enter kind="up" delay={60} style={st.actions}><PressScale onPress={() => router.push('/editar-perfil')} label="Editar perfil" style={st.talk}><Icon name="edit" size={22} stroke={2.2} /><Text style={st.talkText}>Editar perfil</Text></PressScale></Enter> : <>
+        {self ? <Enter kind="up" delay={60} style={st.actions}><PressScale onPress={() => router.push('/editar-perfil')} label="Editar perfil" style={st.talk}><Icon name="edit" size={22} stroke={2.2} color={C.onYellow} /><Text style={st.talkText}>Editar perfil</Text></PressScale></Enter> : <>
         <Enter kind="up" delay={60} style={st.actions}>
           <PressScale onPress={talk} disabled={busy || talkOff} label={talkLabel} style={[st.talk, talkOff ? { backgroundColor: C.field } : null]}>
-            {busy ? <ActivityIndicator color={C.ink} /> : <Icon name="chat" size={24} stroke={2.2} />}
-            <Text style={st.talkText}>{talkLabel}</Text>
+            {busy ? <ActivityIndicator color={talkOff ? C.ink : C.onYellow} /> : <Icon name="chat" size={24} stroke={2.2} color={talkOff ? C.ink : C.onYellow} />}
+            <Text style={[st.talkText, talkOff ? { color: C.ink } : null]}>{talkLabel}</Text>
           </PressScale>
           {accepted ? <PressScale onPress={() => router.push({ pathname: '/chat/[id]', params: { id: accepted.id } })} label="Chamada de vídeo" style={st.video}><Icon name="video" size={26} stroke={2} /></PressScale> : null}
           <PressScale onPress={() => void act(() => liked ? removeLike(me, other) : sendLike(me, other))} label={liked ? 'Descurtir' : 'Curtir'} style={st.like}>
@@ -150,7 +151,7 @@ function Dots() {
   return <Svg width={24} height={24} viewBox="0 0 24 24">{[5, 12, 19].map((y) => <Rect key={y} x={10} y={y - 2} width={4} height={4} rx={2} fill="#FFFFFF" />)}</Svg>;
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: C.bg },
   hero: { height: 360, borderBottomLeftRadius: 30, borderBottomRightRadius: 30, overflow: 'hidden', backgroundColor: '#1F2937' },
   noPhoto: { alignItems: 'center', justifyContent: 'center', backgroundColor: C.border },
@@ -168,19 +169,19 @@ const st = StyleSheet.create({
   name: { fontFamily: F.heavy, fontSize: 34, letterSpacing: -0.8, color: '#FFFFFF' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   distance: { fontFamily: F.regular, fontSize: 17, color: '#FFFFFF' },
-  menu: { marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, shadowColor: C.ink, shadowOpacity: 0.08, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 4 },
+  menu: { marginHorizontal: 16, marginTop: 12, padding: 14, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.surface, shadowColor: C.shadow, shadowOpacity: 0.08, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 4 },
   actions: { flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingTop: 16 },
   talk: { flex: 1, height: 56, borderRadius: 28, backgroundColor: C.yellow, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  talkText: { fontFamily: F.bold, fontSize: 19, color: C.ink },
+  talkText: { fontFamily: F.bold, fontSize: 19, color: C.onYellow },
   video: { width: 82, height: 56, borderRadius: 28, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   like: { width: 72, height: 56, borderRadius: 28, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   err: { marginHorizontal: 20, marginTop: 10, fontFamily: F.regular, fontSize: 13, color: C.danger },
   pad: { paddingHorizontal: 20 },
   h2: { marginTop: 20, marginBottom: 6, fontFamily: F.heavy, fontSize: 19, color: C.ink },
   h3: { marginTop: 18, marginBottom: 8, fontFamily: F.heavy, fontSize: 17, color: C.ink },
-  bio: { fontFamily: F.regular, fontSize: 16, lineHeight: 24, color: '#1F2937' },
+  bio: { fontFamily: F.regular, fontSize: 16, lineHeight: 24, color: C.ink2 },
   facts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16, paddingTop: 14 },
-  fact: { height: 46, minWidth: '31%', flexGrow: 1, paddingHorizontal: 12, borderRadius: 23, backgroundColor: '#F5F5F4', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  fact: { height: 46, minWidth: '31%', flexGrow: 1, paddingHorizontal: 12, borderRadius: 23, backgroundColor: C.surfaceStone, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
   factText: { fontFamily: F.regular, fontSize: 15, color: C.ink },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   look: { height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: C.yellowSoft, flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -189,4 +190,4 @@ const st = StyleSheet.create({
   tagText: { fontFamily: F.semibold, fontSize: 14, color: C.ink },
   ghost: { height: 48, paddingHorizontal: 20, borderRadius: 24, backgroundColor: C.field, justifyContent: 'center' },
   ghostText: { fontFamily: F.bold, fontSize: 16, color: C.ink },
-});
+}));

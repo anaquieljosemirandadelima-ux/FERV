@@ -13,8 +13,9 @@ import {pickMedia} from '@/lib/mediaPicker';
 import {type MediaPointer} from '@/lib/mediaCrypto';
 import {db} from '@/lib/firebase';
 import {friendlyError} from '@/lib/errors';
-import {T,C} from '@/theme';
+import { useTheme } from '@/theme';
 export default function AlbumMedia(){
+  const { C, T } = useTheme();
  const uid=useAuth().user?.uid??'',router=useRouter(),params=useLocalSearchParams<{id:string}>(),id=typeof params.id==='string'?params.id:'';
  const [album,setAlbum]=useState<Album|null>(null),[rt,setRt]=useState<ChatV3Runtime|null>(null),[active,setActive]=useState(false),[items,setItems]=useState<MediaPointer[]>([]),[shares,setShares]=useState<AlbumShare[]>([]),[selected,setSelected]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[rev,setRev]=useState(0),[preview,setPreview]=useState<PreviewData|null>(null),[preparing,setPreparing]=useState(true),[replaced,setReplaced]=useState(false);
  const lock=useRef(false),generation=useRef(0);

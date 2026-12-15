@@ -1,5 +1,5 @@
 import { useCallback,useEffect,useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthProvider';
@@ -16,9 +16,10 @@ import { setVisibility,setPrivateItem } from '@/lib/social';
 import { usePrivateList,Feedback } from '@/components/SocialUI';
 import { VerifiedBadge } from '@/components/ProfileBadges';
 import { cardPhoto } from '@/lib/profile';
-import { C, F, R, S, T } from '@/theme';
+import { F, R, S, useTheme, makeStyles } from '@/theme';
 
 export default function Perfil() {
+  const { C, T } = useTheme(); const st = useSt();
   const tabSpace = useTabBarSpace();
   const { profile,user,setProfile } = useAuth();
   const router = useRouter();
@@ -78,8 +79,8 @@ export default function Perfil() {
         {showBlocks?<Enter kind="drop" style={{gap:8}}><Feedback loading={blocks.loading} error={blocks.error}/>{!blocks.ids.length&&!blocks.loading?<Text style={T.small}>Ninguém bloqueado.</Text>:null}{blocks.ids.map(id=><View key={id} style={st.blockRow}><Text style={[T.small,{flex:1}]} numberOfLines={1}>Conta {id.slice(0,10)}…</Text><GhostButton title="Desbloquear" onPress={()=>{void setPrivateItem('blocks',user.uid,id,false).catch(e=>setErr(friendlyError(e)));}}/></View>)}</Enter>:null}
         {err && <Text style={[T.small, { color: C.danger }]}>{err}</Text>}
         <Enter kind="rise" delay={360}>
-          <Pressable onPress={signOutAll} style={({pressed})=>[st.row,st.menu,pressed?{backgroundColor:'#FEF2F2'}:null]} accessibilityRole="button" accessibilityLabel="Sair">
-            <View style={[st.tile,{backgroundColor:'#FEF2F2'}]}><Icon name="logout" size={20} color={C.danger}/></View><Text style={[st.rowText,{flex:1,color:C.danger}]}>Sair</Text>
+          <Pressable onPress={signOutAll} style={({pressed})=>[st.row,st.menu,pressed?{backgroundColor:C.dangerPale}:null]} accessibilityRole="button" accessibilityLabel="Sair">
+            <View style={[st.tile,{backgroundColor:C.dangerPale}]}><Icon name="logout" size={20} color={C.danger}/></View><Text style={[st.rowText,{flex:1,color:C.danger}]}>Sair</Text>
           </Pressable>
         </Enter>
       </ScrollView>
@@ -87,12 +88,12 @@ export default function Perfil() {
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingHorizontal: 20, paddingBottom: 10, flexDirection: 'row', alignItems: 'center' },
   editBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   name: { fontFamily: F.heavy, fontSize: 20, color: C.ink },
-  link: { fontFamily: F.bold, fontSize: 16, color: '#A16207' },
-  menu: { borderRadius: 24, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, padding: 6, shadowColor: C.ink, shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  link: { fontFamily: F.bold, fontSize: 16, color: C.amber },
+  menu: { borderRadius: 24, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, padding: 6, shadowColor: C.shadow, shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   rowText: { fontFamily: F.semibold, fontSize: 17, color: C.ink },
   blockRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   card: { flexDirection: 'row', gap: S.lg, alignItems: 'center' },
@@ -104,4 +105,4 @@ const st = StyleSheet.create({
   factText: { fontFamily: F.semibold, fontSize: 14, color: C.ink },
   row: { minHeight: 64, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 10, paddingVertical: 8 },
   tile: { width: 38, height: 38, borderRadius: 12, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
-});
+}));

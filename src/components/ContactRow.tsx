@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Icon } from './Icon';
 import { PressScale } from './ui';
@@ -7,7 +7,7 @@ import { watchRelationProfile } from '@/lib/social';
 import { watchPresence } from '@/lib/notificationState';
 import type { PublicProfile } from '@/lib/profile';
 import { rememberPerson } from '@/lib/personCache';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 export function shortTime(ms: number) {
   if (!ms) return '';
@@ -25,6 +25,7 @@ export function useProfile(uid: string) {
 }
 
 export function Avatar({ uri, size, online, ring }: { uri: string | null | undefined; size: number; online?: boolean; ring?: boolean }) {
+  const { C } = useTheme(); const st = useSt();
   const inner = ring ? size - 8 : size;
   return (
     <View style={{ width: size, height: size }}>
@@ -41,6 +42,7 @@ export function Avatar({ uri, size, online, ring }: { uri: string | null | undef
 export function ContactRow({ uid, time, subtitle, muted, last, onPress, onName, right }: {
   uid: string; time: number; subtitle: string; muted?: boolean; last?: boolean; onPress: () => void; onName?: (name: string) => void; right?: ReactNode;
 }) {
+  const { C } = useTheme(); const st = useSt();
   const { profile } = useProfile(uid);
   const [online, setOnline] = useState(false);
   useEffect(() => { setOnline(false); if (!uid) return; return watchPresence(uid, setOnline); }, [uid]);
@@ -59,7 +61,7 @@ export function ContactRow({ uid, time, subtitle, muted, last, onPress, onName, 
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   row: { flexDirection: 'row', gap: 14, alignItems: 'center', paddingHorizontal: 20 },
   body: { flex: 1, minWidth: 0, paddingVertical: 12, gap: 4 },
   divider: { borderBottomWidth: 1, borderColor: C.line },
@@ -67,6 +69,6 @@ const st = StyleSheet.create({
   nameBox: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
   name: { fontFamily: F.bold, fontSize: 19, letterSpacing: -0.2, color: C.ink, flexShrink: 1 },
   time: { fontFamily: F.regular, fontSize: 15, color: C.text2 },
-  sub: { flex: 1, fontFamily: F.regular, fontSize: 16, color: '#1F2937' },
+  sub: { flex: 1, fontFamily: F.regular, fontSize: 16, color: C.ink2 },
   online: { position: 'absolute', right: 0, bottom: 1, backgroundColor: C.online, borderWidth: 3, borderColor: C.bg },
-});
+}));

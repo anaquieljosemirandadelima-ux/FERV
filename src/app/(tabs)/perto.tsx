@@ -19,7 +19,7 @@ import { loadNearbyPresence, type NearbySeen } from '@/lib/nearbyPresence';
 import { serverNow } from '@/lib/serverClock';
 import { rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 import { sizedPhoto } from '@/lib/photoSize';
 
 type ChipId = NearbyChip;
@@ -40,6 +40,7 @@ const CHIPS: { id: ChipId; label: string; icon?: IconName }[] = [
 
 // "Pessoas por perto" igual ao protótipo: grade de fotos, chips e localização automática (sem botões de ativar/atualizar).
 export default function Perto() {
+  const { C } = useTheme(); const st = useSt();
   const tabSpace = useTabBarSpace();
   const { user, profile, setProfile } = useAuth(), uid = user?.uid ?? '';
   const [seen, setSeen] = useState<Record<string, NearbySeen>>({}), [availBusy, setAvailBusy] = useState(false), [, tickNow] = useState(0);
@@ -129,8 +130,8 @@ export default function Perto() {
           return (
             <Enter kind="rise" delay={index * 30}>
               <PressScale onPress={() => setChip(c.id)} label={c.label} style={[st.chip, on ? st.chipOn : null]}>
-                {c.id === 'online' ? <View style={st.chipDot} /> : c.icon ? <Icon name={c.icon} size={17} stroke={2} /> : null}
-                <Text style={[st.chipText, on ? { fontFamily: F.bold } : null]}>{c.label}</Text>
+                {c.id === 'online' ? <View style={st.chipDot} /> : c.icon ? <Icon name={c.icon} size={17} stroke={2} color={on ? C.onYellow : C.ink} /> : null}
+                <Text style={[st.chipText, on ? { fontFamily: F.bold, color: C.onYellow } : null]}>{c.label}</Text>
               </PressScale>
             </Enter>
           );
@@ -177,6 +178,7 @@ export default function Perto() {
 }
 
 function Tile({ width, name, photo, distance, liked, fav, online, available, verified, onOpen, onLike }: { width: number; name: string; photo: string | null; distance: string; liked: boolean; fav: boolean; online: boolean; available: boolean; verified: boolean; onOpen: () => void; onLike: () => void }) {
+  const { C } = useTheme(); const st = useSt();
   return (
     <PressScale onPress={onOpen} label={'Ver perfil de ' + name} style={[st.tile, { width }]}>
       {photo ? <Image source={{ uri: sizedPhoto(photo) ?? photo }} style={StyleSheet.absoluteFill} contentFit="cover" transition={450} accessible={false} />
@@ -187,7 +189,7 @@ function Tile({ width, name, photo, distance, liked, fav, online, available, ver
       </Svg>
       <View style={st.tags} pointerEvents="none">
         {available ? <BoltBadge /> : null}
-        {fav ? <View style={st.favTag}><Icon name="star" size={14} stroke={2.4} /></View> : null}
+        {fav ? <View style={st.favTag}><Icon name="star" size={14} stroke={2.4} color={C.onYellow} /></View> : null}
       </View>
       <View style={st.dot} pointerEvents="none"><OnlineDot online={online} /></View>
       <View style={st.info} pointerEvents="none">
@@ -202,14 +204,17 @@ function Tile({ width, name, photo, distance, liked, fav, online, available, ver
 }
 
 function HeartIcon({ filled }: { filled: boolean }) {
-  return <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 8 2.8C20 15 12 20 12 20z" fill={filled ? C.ink : 'none'} stroke={C.ink} strokeWidth={2.2} strokeLinejoin="round" /></Svg>;
+  const { C } = useTheme();
+  return <Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M12 20s-8-5-8-10.5A4.5 4.5 0 0 1 12 6.7a4.5 4.5 0 0 1 8 2.8C20 15 12 20 12 20z" fill={filled ? C.onYellow : 'none'} stroke={C.onYellow} strokeWidth={2.2} strokeLinejoin="round" /></Svg>;
 }
 
 function PinSolid() {
+  const { C } = useTheme();
   return <Svg width={30} height={30} viewBox="0 0 24 24"><Path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" fill={C.yellow} /><Circle cx={12} cy={10} r={2.6} fill="#FFFFFF" /></Svg>;
 }
 
 function EmptyState({ title, text, cta, onPress, secondary, onSecondary }: { title: string; text: string; cta: string; onPress: () => void; secondary?: string; onSecondary?: () => void }) {
+  const st = useSt();
   return (
     <Enter kind="fade" style={st.empty}>
       <View style={st.emptyIcon}><PinSolid /></View>
@@ -221,7 +226,7 @@ function EmptyState({ title, text, cta, onPress, secondary, onSecondary }: { tit
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.7, color: C.ink },
   sub: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 26, alignSelf: 'flex-start' },
@@ -255,5 +260,5 @@ const st = StyleSheet.create({
   emptyTitle: { marginTop: 6, fontFamily: F.heavy, fontSize: 18, color: C.ink, textAlign: 'center' },
   emptyText: { fontFamily: F.regular, fontSize: 15, lineHeight: 22, color: C.text2, textAlign: 'center' },
   emptyCta: { marginTop: 8, height: 44, paddingHorizontal: 18, borderRadius: 22, backgroundColor: C.yellow, justifyContent: 'center' },
-  emptyCtaText: { fontFamily: F.heavy, fontSize: 15, color: C.ink },
-});
+  emptyCtaText: { fontFamily: F.heavy, fontSize: 15, color: C.onYellow },
+}));

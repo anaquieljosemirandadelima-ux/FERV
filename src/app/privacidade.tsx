@@ -14,8 +14,9 @@ import {setVisibility} from '@/lib/social';
 import {deleteAccount} from '@/lib/accountDeletion';
 import {chatV3Enabled} from '@/lib/chatV3Enabled';
 import {friendlyError} from '@/lib/errors';
-import {T,C} from '@/theme';
+import { useTheme } from '@/theme';
 export default function Privacidade(){
+  const { C, T } = useTheme();
  const router=useRouter(),{profile,user,setProfile}=useAuth(),[confirm,setConfirm]=useState(''),[show,setShow]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [notice,setNotice]=useState<NoticeKind|null>(null),[presence,setPresence]=useState(false),[pin,setPinOn]=useState(false),[pinStep,setPinStep]=useState<null|{first?:string}>(null),[saving,setSaving]=useState(false);
  useEffect(()=>{if(!user)return;void presenceEnabled(user.uid).then(setPresence);void hasPin().then(setPinOn);},[user?.uid]);

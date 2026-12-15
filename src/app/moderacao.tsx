@@ -1,11 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
-import {ScrollView,Text,View,StyleSheet} from 'react-native';
+import {ScrollView,Text,View} from 'react-native';
 import {useRouter} from 'expo-router';
 import {useAuth} from '@/context/AuthProvider';
 import {BackHeader,Chip,Field,GhostButton,Notice,PrimaryButton,Screen} from '@/components/ui';
 import {isModerator,listReports,listPrivacy,reviewReport,type ReportRow,type PrivacyRow} from '@/lib/moderation';
 import {friendlyError} from '@/lib/errors';
-import {T,C} from '@/theme';
+import { useTheme, makeStyles } from '@/theme';
 import {Image} from 'expo-image';
 import {decideVerification,listPendingVerifications,type PendingVerification} from '@/lib/verification';
 import {readProfile} from '@/lib/social';
@@ -14,6 +14,7 @@ import type {PublicProfile} from '@/lib/profile';
 const reasons:Record<string,string>={harassment:'Assédio',spam:'Spam',underage:'Suspeita de menor de idade',impersonation:'Falsidade ideológica',other:'Outro'};
 const labels:Record<string,string>={pending:'Pendente',dismiss:'Arquivada',suspend:'Conta suspensa',reinstate:'Conta reativada'};
 export default function Moderacao(){
+  const { C, T } = useTheme(); const st = useSt();
  const router=useRouter(),uid=useAuth().user?.uid??'';
  const [allowed,setAllowed]=useState(false),[checking,setChecking]=useState(true),[tab,setTab]=useState<'reports'|'privacy'|'verify'>('reports'),[reports,setReports]=useState<ReportRow[]>([]),[privacy,setPrivacy]=useState<PrivacyRow[]>([]),[next,setNext]=useState<string|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[choice,setChoice]=useState<{id:string;decision:'dismiss'|'suspend'|'reinstate'}|null>(null);
  const generation=useRef(0),lock=useRef(false);
@@ -37,11 +38,12 @@ export default function Moderacao(){
  {next?<PrimaryButton title="Carregar mais" loading={busy} onPress={()=>void load(next)}/>:null}</>}</>}
  {error?<Text style={[T.small,{color:C.danger}]}>{error}</Text>:null}</ScrollView></Screen>;
 }
-const st=StyleSheet.create({shot:{width:96,height:128,borderRadius:12,backgroundColor:C.border},body:{padding:16,gap:12,paddingBottom:32},card:{padding:14,gap:8,borderWidth:1,borderColor:C.border,borderRadius:16}});
+const useSt=makeStyles(({ C }) => ({shot:{width:96,height:128,borderRadius:12,backgroundColor:C.border},body:{padding:16,gap:12,paddingBottom:32},card:{padding:14,gap:8,borderWidth:1,borderColor:C.border,borderRadius:16}}));
 
 // Fila de verificação por selfie: comparação feita por pessoa moderadora (sem reconhecimento facial automático).
 // Aprovar grava o selo no perfil; aprovar ou recusar apaga a selfie do pedido. Regras exigem a claim fervModerator.
 function VerifyQueue({moderator}:{moderator:string}){
+  const { C, T } = useTheme();
  const [rows,setRows]=useState<PendingVerification[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false);
  async function load(){setBusy(true);setError('');try{setRows(await listPendingVerifications());}catch(e){setError(friendlyError(e));}finally{setBusy(false);setLoaded(true);}}
  useEffect(()=>{void load();},[]);
@@ -56,6 +58,7 @@ function VerifyQueue({moderator}:{moderator:string}){
  </View>;
 }
 function VerifyCard({row,self,busy,onDecide}:{row:PendingVerification;self:boolean;busy:boolean;onDecide:(approve:boolean)=>void}){
+  const { T } = useTheme(); const st = useSt();
  const [profile,setProfile]=useState<PublicProfile|null|undefined>(undefined),[photos,setPhotos]=useState<string[]>([]);
  useEffect(()=>{let live=true;void readProfile(row.uid).then(async p=>{if(!live)return;setProfile(p);const extra=await Promise.all((p?.photos??[]).map(s=>loadPhoto(row.uid,s).catch(()=>null)));if(live)setPhotos([...(p?.photoURL?[p.photoURL]:[]),...extra.filter((x):x is string=>!!x)]);}).catch(()=>{if(live)setProfile(null);});return()=>{live=false;};},[row.uid]);
  return <View style={st.card}>

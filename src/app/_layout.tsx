@@ -1,6 +1,6 @@
-import { Stack, router, usePathname } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider, router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {doc,onSnapshot} from 'firebase/firestore';
 import {db,emulatorMode} from '@/lib/firebase';
 import {useReducedMotion} from '@/lib/useReducedMotion';
@@ -22,13 +22,14 @@ import {NotificationProvider} from '@/context/NotificationProvider';
 import { AuthProvider, useAuth } from '@/context/AuthProvider';
 import { LogoTile } from '@/components/Logo';
 import { Field, GhostButton, Notice, PrimaryButton } from '@/components/ui';
-import { C, T } from '@/theme';
+import { ThemeProvider, useTheme } from '@/theme';
 // Conferência visual local: sem avisos de desenvolvimento por cima das telas.
 if (emulatorMode) { LogBox.ignoreAllLogs(true); (globalThis as { __fervQAgo?: unknown }).__fervQAgo = (path: string) => router.push(path as never); }
 
 export const unstable_settings = { anchor: 'index' };
 
 function Gate() {
+  const { C, T } = useTheme();
   const { status, error, reload, user } = useAuth();
   const [exitError,setExitError]=useState<string|null>(null);
   const [localReady,setLocalReady]=useState(false),[localError,setLocalError]=useState(false),[localRetry,setLocalRetry]=useState(0);
@@ -119,18 +120,31 @@ function Gate() {
 }
 
 function Center({ children }: { children: React.ReactNode }) {
+  const { C } = useTheme();
   return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 8, backgroundColor: C.bg }}>{children}</View>;
 }
 
 export default function Root() {
+  return <ThemeProvider><Themed /></ThemeProvider>;
+}
+
+function Themed() {
+  const { C, dark } = useTheme();
   const [loaded, fontError] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold });
+  // Fundo da navegação (atrás das telas nas transições) acompanha o tema.
+  const nav = useMemo(() => {
+    if (!dark) return DefaultTheme;
+    return { ...DarkTheme, colors: { ...DarkTheme.colors, background: C.bg, card: C.bg, text: C.ink, border: C.border } };
+  }, [dark, C]);
   if (!loaded && !fontError) return <Center><ActivityIndicator color={C.ink} /></Center>;
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <StatusBar style="dark" />
-        <Gate />
-      </AuthProvider>
+      <NavigationThemeProvider value={nav}>
+        <AuthProvider>
+          <StatusBar style={dark ? 'light' : 'dark'} />
+          <Gate />
+        </AuthProvider>
+      </NavigationThemeProvider>
     </SafeAreaProvider>
   );
 }

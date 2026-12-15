@@ -10,9 +10,10 @@ import { BODY_TYPES, GENDERS, INTERESTS, LIMITS, LOOKING_FOR, ORIENTATIONS, pars
 import { initialGallery, loadPhoto, MAX_PHOTOS, saveGallery, type GalleryItem } from '@/lib/profilePhotos';
 import { pickImage } from '@/lib/imageData';
 import { friendlyError } from '@/lib/errors';
-import { C, F, S, T } from '@/theme';
+import { F, S, useTheme, makeStyles } from '@/theme';
 
 export default function EditarPerfil() {
+  const { C, T } = useTheme(); const st = useSt();
   const router = useRouter();
   const { user, profile, setProfile } = useAuth();
   const [f, setF] = useState<ProfileEdit>(() => ({
@@ -75,14 +76,14 @@ export default function EditarPerfil() {
               {Array.from({ length: MAX_PHOTOS }, (_, i) => {
                 const it = items[i];
                 if (!it) return <PressScale key={'add' + i} onPress={() => setAdding(true)} disabled={picking} label="Adicionar foto" style={[st.photo, st.empty]}>
-                  {picking && i === items.length ? <ActivityIndicator color={C.ink} /> : <View style={st.plus}><Icon name="plus" size={22} stroke={2.6} /></View>}
+                  {picking && i === items.length ? <ActivityIndicator color={C.ink} /> : <View style={st.plus}><Icon name="plus" size={22} stroke={2.6} color={C.onYellow} /></View>}
                 </PressScale>;
                 const uri = it.kind === 'google' ? it.uri : it.kind === 'new' ? it.data : previews[it.slot];
                 return <View key={it.kind === 'saved' ? it.slot : it.kind + i} style={st.photo}>
                   {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={250} accessibilityLabel={'Sua foto ' + (i + 1)} /> : <ActivityIndicator color={C.muted} />}
                   <PressScale onPress={() => setItems((x) => x.filter((_, j) => j !== i))} label={'Remover foto ' + (i + 1)} style={st.remove}><Icon name="x" size={14} color="#FFFFFF" stroke={2.6} /></PressScale>
                   {i === 0 ? <View style={st.main}><Text style={st.mainText}>Principal</Text></View>
-                    : <PressScale onPress={() => setItems((x) => [x[i], ...x.filter((_, j) => j !== i)])} label={'Usar foto ' + (i + 1) + ' como principal'} style={st.makeMain}><Icon name="star" size={14} stroke={2.4} /></PressScale>}
+                    : <PressScale onPress={() => setItems((x) => [x[i], ...x.filter((_, j) => j !== i)])} label={'Usar foto ' + (i + 1) + ' como principal'} style={st.makeMain}><Icon name="star" size={14} stroke={2.4} color={C.onYellow} /></PressScale>}
                 </View>;
               })}
             </View>
@@ -125,6 +126,7 @@ export default function EditarPerfil() {
 }
 
 function SelectRow({ icon, label, value, onPress }: { icon: 'male' | 'user'; label: string; value: string; onPress: () => void }) {
+  const st = useSt();
   return (
     <PressScale onPress={onPress} label={label + ': ' + value} style={st.select}>
       <Icon name={icon} size={20} />
@@ -136,6 +138,7 @@ function SelectRow({ icon, label, value, onPress }: { icon: 'male' | 'user'; lab
 }
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  const st = useSt();
   return (
     <View style={{ gap: 10 }}>
       <Text style={st.h}>{title}</Text>
@@ -144,29 +147,29 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   body: { padding: S.xl, paddingTop: 4, gap: S.xl, paddingBottom: 40 },
   header: { height: 64, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, fontFamily: F.heavy, fontSize: 22, letterSpacing: -0.4, color: C.ink },
-  save: { fontFamily: F.heavy, fontSize: 17, color: '#A16207' },
+  save: { fontFamily: F.heavy, fontSize: 17, color: C.amber },
   h: { fontFamily: F.heavy, fontSize: 18, color: C.ink },
   photos: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   photo: { width: '31%', flexGrow: 1, height: 130, borderRadius: 16, backgroundColor: C.field, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
-  empty: { borderWidth: 1, borderStyle: 'dashed', borderColor: C.borderStrong, backgroundColor: '#FAFAF9' },
+  empty: { borderWidth: 1, borderStyle: 'dashed', borderColor: C.borderStrong, backgroundColor: C.surfaceAlt },
   plus: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
   remove: { position: 'absolute', top: 6, right: 6, width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(55,65,81,.85)', alignItems: 'center', justifyContent: 'center' },
   makeMain: { position: 'absolute', left: 6, bottom: 6, width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(255,255,255,.9)', alignItems: 'center', justifyContent: 'center' },
   rows: { borderRadius: 16, borderWidth: 1, borderColor: C.border, overflow: 'hidden' },
   select: { height: 54, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.border },
   selectLabel: { flex: 1, fontFamily: F.semibold, fontSize: 16, color: C.ink },
-  selectValue: { maxWidth: '45%', fontFamily: F.regular, fontSize: 15, color: '#374151' },
+  selectValue: { maxWidth: '45%', fontFamily: F.regular, fontSize: 15, color: C.text2 },
   main: { position: 'absolute', left: 8, bottom: 8, paddingHorizontal: 8, height: 24, borderRadius: 12, backgroundColor: C.yellow, justifyContent: 'center' },
-  mainText: { fontFamily: F.heavy, fontSize: 12, color: C.ink },
+  mainText: { fontFamily: F.heavy, fontSize: 12, color: C.onYellow },
   hint: { fontFamily: F.regular, fontSize: 13, color: C.text3 },
-  ro: { height: 52, borderRadius: 16, borderWidth: 1, borderColor: C.border, backgroundColor: '#FAFAF9', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' },
+  ro: { height: 52, borderRadius: 16, borderWidth: 1, borderColor: C.border, backgroundColor: C.surfaceAlt, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center' },
   roText: { flex: 1, fontFamily: F.regular, fontSize: 16, color: C.ink },
   badge: { paddingHorizontal: 10, height: 26, borderRadius: 13, backgroundColor: C.yellowSoft, justifyContent: 'center' },
   badgeText: { fontFamily: F.heavy, fontSize: 12, color: C.ink },
   two: { flexDirection: 'row', gap: S.md },
-});
+}));

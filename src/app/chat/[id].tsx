@@ -1,7 +1,7 @@
 import {chatV3Enabled} from '@/lib/chatV3Enabled';
 import {ChatV3Screen} from '@/components/ChatV3Screen';
 import {useEffect,useRef,useState,type ComponentRef} from 'react';
-import {KeyboardAvoidingView,Platform,ScrollView,Text,View,TextInput,StyleSheet} from 'react-native';
+import {KeyboardAvoidingView,Platform,ScrollView,Text,View,TextInput} from 'react-native';
 import {useLocalSearchParams,useRouter} from 'expo-router';
 import {useAuth} from '@/context/AuthProvider';
 import {BackHeader,GhostButton,Notice,PrimaryButton,Screen} from '@/components/ui';
@@ -11,8 +11,9 @@ import {safetyCode,MAX_TEXT} from '@/lib/chatCrypto';
 import {getAcceptedContact,watchMessages,olderMessages,sendText,decodeMessage,mergeMessages,watchPreferences,savePreferences,type Envelope,type ChatPage,type Preferences} from '@/lib/chat';
 import {watchRelationProfile} from '@/lib/social';
 import {friendlyError} from '@/lib/errors';
-import {C,T,F} from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 function LegacyChat({readOnly=false,onReturn}:{readOnly?:boolean;onReturn?:()=>void}){
+  const { C, T } = useTheme(); const st = useSt();
  const {id:raw}=useLocalSearchParams<{id:string}>(),id=typeof raw==='string'?raw:'';
  const uid=useAuth().user?.uid??'',router=useRouter();
  const [peer,setPeer]=useState(''),[name,setName]=useState('Conversa'),[identity,setIdentity]=useState<Identity|null>(null),[peerPublic,setPeerPublic]=useState<string|null>(null),[verified,setVerified]=useState(false);
@@ -62,4 +63,4 @@ export default function Chat(){
  if(chatV3Enabled&&!archive)return <ChatV3Screen id={typeof id==='string'?id:''} onArchive={()=>setArchive(true)}/>;
  return <LegacyChat readOnly={chatV3Enabled} onReturn={()=>setArchive(false)}/>;
 }
-const st=StyleSheet.create({messages:{padding:14,gap:10,paddingBottom:20},bubble:{maxWidth:'86%',borderRadius:16,padding:12,gap:4},mine:{alignSelf:'flex-end',backgroundColor:C.yellowSoft},theirs:{alignSelf:'flex-start',backgroundColor:C.field},composer:{flexDirection:'row',alignItems:'center',gap:8,padding:10,borderTopWidth:1,borderColor:C.border},input:{flex:1,minHeight:44,maxHeight:110,borderRadius:20,backgroundColor:C.field,paddingHorizontal:12,paddingVertical:10,color:C.ink,fontFamily:F.regular,fontSize:16},options:{padding:12,gap:8}});
+const useSt=makeStyles(({ C }) => ({messages:{padding:14,gap:10,paddingBottom:20},bubble:{maxWidth:'86%',borderRadius:16,padding:12,gap:4},mine:{alignSelf:'flex-end',backgroundColor:C.yellowSoft},theirs:{alignSelf:'flex-start',backgroundColor:C.field},composer:{flexDirection:'row',alignItems:'center',gap:8,padding:10,borderTopWidth:1,borderColor:C.border},input:{flex:1,minHeight:44,maxHeight:110,borderRadius:20,backgroundColor:C.field,paddingHorizontal:12,paddingVertical:10,color:C.ink,fontFamily:F.regular,fontSize:16},options:{padding:12,gap:8}}));

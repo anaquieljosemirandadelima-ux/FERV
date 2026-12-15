@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {AppState,Modal,View,Text,ScrollView,StyleSheet} from 'react-native';
+import {AppState,Modal,View,Text,ScrollView} from 'react-native';
 import {useCallInvite} from '@/context/CallInviteProvider';
 import {openCallMedia} from '@/lib/callMedia';
 import type {CallPeer,Stream} from '@/lib/callMediaTypes';
@@ -11,10 +11,11 @@ import {CallVideo} from './CallVideo';
 import {Icon} from './Icon';
 import {useReducedMotion} from '@/lib/useReducedMotion';
 import {friendlyError} from '@/lib/errors';
-import {C,T} from '@/theme';
+import { useTheme, makeStyles } from '@/theme';
 type Session={control:AbortController;id?:string;media?:CallPeer;remote:RemoteDevice;incoming:boolean;mode:CallMode;polling:boolean;answerApplied:boolean;accepted:boolean;startedAt?:number;lastPoll?:number};
 type Props={runtime:ChatV3Runtime;requestId:string;peer:string;name:string;ready:boolean;remotes:{device:RemoteDevice;verified:boolean}[];disabled:boolean;request?:{mode:CallMode;n:number}|null;hideButtons?:boolean};
 export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disabled,request,hideButtons}:Props){
+  const { C, T } = useTheme(); const st = useSt();
  const reduced=useReducedMotion(),invite=useCallInvite(),incoming=invite?.requestId===requestId&&invite.deviceId===runtime.deviceId&&invite.other===peer?invite:null;
  const [confirm,setConfirm]=useState<CallMode|null>(null),[selected,setSelected]=useState<string|null>(null),[shown,setShown]=useState(false),[phase,setPhase]=useState(''),[error,setError]=useState(''),[mode,setMode]=useState<CallMode>('audio'),[local,setLocal]=useState<Stream|null>(null),[remote,setRemote]=useState<Stream|null>(null),[mic,setMic]=useState(true),[camera,setCamera]=useState(true),[seconds,setSeconds]=useState(0);
  const session=useRef<Session|null>(null),mounted=useRef(true);
@@ -67,4 +68,4 @@ export function ChatCallPanel({runtime,requestId,peer,name,ready,remotes,disable
  <GhostButton danger title={session.current?'Encerrar chamada':'Fechar'} onPress={()=>{stop('Chamada encerrada');setShown(false);}}/><Text style={[T.small,{textAlign:'center'}]}>Conexão direta WebRTC. Sem gravação pelo FERV.</Text></ScrollView></Screen></Modal>
  </View>;
 }
-const st=StyleSheet.create({row:{flexDirection:'row',gap:8,justifyContent:'flex-end'},action:{minHeight:44,paddingHorizontal:14,borderRadius:22,backgroundColor:C.field,flexDirection:'row',alignItems:'center',gap:8},modal:{padding:22,gap:14,paddingBottom:32},avatar:{alignSelf:'center',height:112,width:112,borderRadius:56,backgroundColor:C.yellowSoft,alignItems:'center',justifyContent:'center',margin:24}});
+const useSt=makeStyles(({ C }) => ({row:{flexDirection:'row',gap:8,justifyContent:'flex-end'},action:{minHeight:44,paddingHorizontal:14,borderRadius:22,backgroundColor:C.field,flexDirection:'row',alignItems:'center',gap:8},modal:{padding:22,gap:14,paddingBottom:32},avatar:{alignSelf:'center',height:112,width:112,borderRadius:56,backgroundColor:C.yellowSoft,alignItems:'center',justifyContent:'center',margin:24}}));

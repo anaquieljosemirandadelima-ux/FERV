@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, View, Platform } from 'react-native';
+import { Animated, Text, View, Platform } from 'react-native';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
@@ -11,10 +11,11 @@ import { PressScale, Screen } from '@/components/ui';
 import { enablePush, pushSupported } from '@/lib/pushNative';
 import { onboardingKey } from '@/lib/onboarding';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Primeiro acesso (igual ao protótipo): 1) localização, 2) notificações. Depois vai direto para Perto.
 export default function Permissoes() {
+  const { C } = useTheme(); const st = useSt();
   const router = useRouter();
   const uid = useAuth().user?.uid ?? '';
   const push = pushSupported();
@@ -78,33 +79,35 @@ export default function Permissoes() {
 }
 
 function Dot({ on }: { on: boolean }) {
+  const { C } = useTheme();
   const w = useRef(new Animated.Value(on ? 22 : 6)).current;
   useEffect(() => { Animated.timing(w, { toValue: on ? 22 : 6, duration: 300, useNativeDriver: false }).start(); }, [on, w]);
   return <Animated.View style={{ width: w, height: 6, borderRadius: 3, backgroundColor: on ? C.yellow : C.borderStrong }} />;
 }
 
 function PinHeart() {
+  const { C } = useTheme();
   return (
     <Svg width={64} height={64} viewBox="0 0 24 24">
       <Path d="M12 22s-7.5-6.4-7.5-12.5a7.5 7.5 0 0 1 15 0C19.5 15.6 12 22 12 22z" fill={C.yellow} />
-      <Path d="M12 13.4s-3-1.9-3-4a1.7 1.7 0 0 1 3-1.1 1.7 1.7 0 0 1 3 1.1c0 2.1-3 4-3 4z" fill={C.ink} />
+      <Path d="M12 13.4s-3-1.9-3-4a1.7 1.7 0 0 1 3-1.1 1.7 1.7 0 0 1 3 1.1c0 2.1-3 4-3 4z" fill={C.onYellow} />
     </Svg>
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   dots: { paddingTop: 20, flexDirection: 'row', justifyContent: 'center', gap: 6 },
   page: { flex: 1, alignItems: 'center', paddingTop: 40, paddingHorizontal: 28, paddingBottom: Platform.OS === 'web' ? 34 : 20 },
   art: { width: 200, height: 200, alignItems: 'center', justifyContent: 'center' },
   halo: { position: 'absolute', width: 120, height: 120, borderRadius: 60, backgroundColor: C.yellowSoft },
   badge: { position: 'absolute', top: 46, right: 48, minWidth: 32, height: 32, borderRadius: 16, backgroundColor: C.yellow, borderWidth: 3, borderColor: C.bg, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { fontFamily: F.heavy, fontSize: 15, color: C.ink },
+  badgeText: { fontFamily: F.heavy, fontSize: 15, color: C.onYellow },
   h1: { marginTop: 26, fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.6, color: C.ink, textAlign: 'center' },
   p: { marginTop: 10, fontFamily: F.regular, fontSize: 16, lineHeight: 24, color: C.text2, textAlign: 'center' },
   err: { marginTop: 12, fontFamily: F.regular, fontSize: 13, color: C.danger, textAlign: 'center' },
   actions: { marginTop: 'auto', width: '100%', alignItems: 'stretch' },
   cta: { height: 58, borderRadius: 29, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
-  ctaText: { fontFamily: F.heavy, fontSize: 18, color: C.ink },
+  ctaText: { fontFamily: F.heavy, fontSize: 18, color: C.onYellow },
   skip: { marginTop: 8, height: 48, alignItems: 'center', justifyContent: 'center' },
   skipText: { fontFamily: F.bold, fontSize: 16, color: C.text2 },
-});
+}));

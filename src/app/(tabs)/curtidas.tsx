@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, FlatList, Modal, Pressable, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useAuth } from '@/context/AuthProvider';
@@ -14,12 +14,13 @@ import { mutual, removeLike, sendLike, sendRequest, setPrivateItem } from '@/lib
 import { latestFirst, otherParty, visibleRelations } from '@/lib/interactions';
 import { recallPerson, rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 type Tab = 'received' | 'sent' | 'mutual' | 'favorites';
 
 // Curtidas igual ao protótipo: abas "Quem curtiu você" (com contador) e "Suas curtidas", grade 2 colunas e "Deu match!".
 export default function Curtidas() {
+  const { C } = useTheme(); const st = useSt();
   const tabSpace = useTabBarSpace();
   const { user, profile: me } = useAuth(), uid = user?.uid ?? '', router = useRouter();
   const [tab, setTab] = useState<Tab>('received'), [menu, setMenu] = useState(false), [error, setError] = useState<string | null>(null), [match, setMatch] = useState<string | null>(null);
@@ -50,7 +51,7 @@ export default function Curtidas() {
       <View style={st.tabs}>
         {tabs.map(([t, label, n], i) => <Enter key={t} kind="rise" delay={i * 30} style={{ flex: 1 }}>
           <PressScale onPress={() => setTab(t)} role="tab" label={label} style={[st.tab, tab === t ? st.tabOn : null]}>
-            <Text style={st.tabText} numberOfLines={2}>{label}</Text>
+            <Text style={[st.tabText, tab === t ? { color: C.onYellow } : null]} numberOfLines={2}>{label}</Text>
             {n ? <View style={st.count}><Text style={st.countText}>{n > 99 ? '99+' : n}</Text></View> : null}
           </PressScale>
         </Enter>)}
@@ -79,6 +80,7 @@ export default function Curtidas() {
 }
 
 function LikeTile({ uid, width, liked, onLike, onOpen, onRemove }: { uid: string; width: number; liked: boolean; onLike: () => void; onRemove?: () => void; onOpen: (p: NonNullable<ReturnType<typeof useProfile>['profile']>) => void }) {
+  const { C } = useTheme();
   const { profile, checked } = useProfile(uid);
   if (!profile && checked) return <View style={{ width, height: 228, borderRadius: 20, backgroundColor: C.field, alignItems: 'center', justifyContent: 'center', gap: 10, padding: 12 }}>
     <Icon name="user" size={36} color={C.muted} /><Text style={{ fontFamily: F.semibold, fontSize: 14, color: C.text2, textAlign: 'center' }}>Perfil indisponível</Text>
@@ -89,6 +91,8 @@ function LikeTile({ uid, width, liked, onLike, onOpen, onRemove }: { uid: string
 }
 
 function MatchOverlay({ me, other, onClose, onMessage }: { me: string | null; other: string | null; onClose: () => void; onMessage: (other: string) => void }) {
+  const { C } = useTheme();
+  const st = useSt();
   const { profile } = useProfile(other ?? '');
   return (
     <Modal visible={!!other} transparent animationType="fade" onRequestClose={onClose}>
@@ -96,12 +100,12 @@ function MatchOverlay({ me, other, onClose, onMessage }: { me: string | null; ot
         <View style={st.pair}>
           <Enter kind="up" style={[st.face, { left: 20, transform: [{ rotate: '-6deg' }] }]}>{me ? <Image source={{ uri: me }} style={st.faceImg} /> : <View style={[st.faceImg, st.noFace]}><Icon name="user" size={50} /></View>}</Enter>
           <Enter kind="up" delay={80} style={[st.face, { right: 20, transform: [{ rotate: '6deg' }] }]}>{profile?.photoURL ? <Image source={{ uri: profile.photoURL }} style={st.faceImg} /> : <View style={[st.faceImg, st.noFace]}><Icon name="user" size={50} /></View>}</Enter>
-          <Enter kind="pop" delay={350} style={st.heartBig}><Icon name="heart" size={28} stroke={2.6} /></Enter>
+          <Enter kind="pop" delay={350} style={st.heartBig}><Icon name="heart" size={28} stroke={2.6} color={C.onYellow} /></Enter>
         </View>
         <Enter kind="up" delay={450}><Text style={st.matchTitle}>Deu match!</Text></Enter>
         <Enter kind="up" delay={550}><Text style={st.matchText}>Você e {profile?.displayName ?? 'essa pessoa'} se curtiram.</Text></Enter>
         <Enter kind="up" delay={650} style={{ width: '100%', marginTop: 34 }}>
-          <PressScale onPress={() => other && onMessage(other)} label="Mandar mensagem" style={st.cta}><Icon name="chat" size={22} stroke={2.2} /><Text style={st.ctaText}>Mandar mensagem</Text></PressScale>
+          <PressScale onPress={() => other && onMessage(other)} label="Mandar mensagem" style={st.cta}><Icon name="chat" size={22} stroke={2.2} color={C.onYellow} /><Text style={st.ctaText}>Mandar mensagem</Text></PressScale>
         </Enter>
         <PressScale onPress={onClose} label="Continuar vendo" style={st.skip}><Text style={st.skipText}>Continuar vendo</Text></PressScale>
       </View>
@@ -109,7 +113,7 @@ function MatchOverlay({ me, other, onClose, onMessage }: { me: string | null; ot
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingHorizontal: 20, flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.7, color: C.ink },
   tabs: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 12 },
@@ -119,12 +123,12 @@ const st = StyleSheet.create({
   moreBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   backdrop: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, zIndex: 5 },
   menuAnchor: { height: 0, zIndex: 6 },
-  menu: { position: 'absolute', right: 16, top: 4, width: 220, padding: 6, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, shadowColor: C.ink, shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
+  menu: { position: 'absolute', right: 16, top: 4, width: 220, padding: 6, borderRadius: 20, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, shadowColor: C.shadow, shadowOpacity: 0.16, shadowRadius: 22, shadowOffset: { width: 0, height: 8 }, elevation: 10 },
   menuItem: { height: 46, borderRadius: 14, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 10 },
   menuText: { fontFamily: F.semibold, fontSize: 15, color: C.ink },
   showing: { marginHorizontal: 20, marginTop: 8, fontFamily: F.semibold, fontSize: 13, color: C.text2 },
   count: { minWidth: 26, height: 26, borderRadius: 13, backgroundColor: C.ink, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
-  countText: { fontFamily: F.heavy, fontSize: 13, color: '#FFFFFF' },
+  countText: { fontFamily: F.heavy, fontSize: 13, color: C.bg },
   err: { marginHorizontal: 20, marginTop: 8, fontFamily: F.regular, fontSize: 13, color: C.danger },
   empty: { marginTop: 50, alignItems: 'center', gap: 8, paddingHorizontal: 30 },
   emptyIcon: { width: 96, height: 96, borderRadius: 48, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
@@ -137,9 +141,9 @@ const st = StyleSheet.create({
   noFace: { backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   heartBig: { position: 'absolute', left: 120, top: 66, width: 60, height: 60, borderRadius: 30, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
   matchTitle: { marginTop: 26, fontFamily: F.heavy, fontSize: 40, letterSpacing: -1, color: C.yellow, textAlign: 'center' },
-  matchText: { marginTop: 8, fontFamily: F.regular, fontSize: 17, color: C.border, textAlign: 'center' },
+  matchText: { marginTop: 8, fontFamily: F.regular, fontSize: 17, color: '#E5E7EB', textAlign: 'center' },
   cta: { height: 58, borderRadius: 29, backgroundColor: C.yellow, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  ctaText: { fontFamily: F.heavy, fontSize: 18, color: C.ink },
+  ctaText: { fontFamily: F.heavy, fontSize: 18, color: C.onYellow },
   skip: { marginTop: 10, height: 50, justifyContent: 'center' },
   skipText: { fontFamily: F.bold, fontSize: 16, color: '#FFFFFF' },
-});
+}));

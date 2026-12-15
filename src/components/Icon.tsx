@@ -1,5 +1,5 @@
 import Svg, { Path } from 'react-native-svg';
-import { C } from '@/theme';
+import { useTheme } from '@/theme';
 
 // Ícones de traço do protótipo (mesma família, espessura e proporção).
 export const ICONS = {
@@ -68,7 +68,9 @@ export type IconName = keyof typeof ICONS;
 
 type Props = { name: IconName; size?: number; color?: string; stroke?: number };
 
-export function Icon({ name, size = 24, color = C.ink, stroke = 2 }: Props) {
+export function Icon({ name, size = 24, color: colorProp, stroke = 2 }: Props) {
+  const { C } = useTheme();
+  const color = colorProp ?? C.ink;
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d={ICONS[name]} stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" />

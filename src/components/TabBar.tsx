@@ -3,7 +3,7 @@ import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-nativ
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { useReducedMotion } from '@/lib/useReducedMotion';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 import { Icon, type IconName } from './Icon';
 
 // Ordem definida pelo dono: Perto, Conversas, Álbuns, Curtidas, Perfil.
@@ -36,6 +36,7 @@ export function barPath(w: number, slot: number, total: number) {
 }
 
 export function TabBar({ activeRoute, onSelect, badges = {} }: Props) {
+  const { C } = useTheme(); const st = useSt();
   const insets = useSafeAreaInsets(), reduced = useReducedMotion();
   const [w, setW] = useState(0);
   const index = Math.max(0, TABS.findIndex((t) => t.route === activeRoute));
@@ -80,7 +81,7 @@ export function TabBar({ activeRoute, onSelect, badges = {} }: Props) {
               accessibilityLabel={n > 0 ? `${t.label}: ${n} novas` : t.label} accessibilityState={{ selected: on }} testID={`tab-${t.route}`}>
               <Animated.View style={move}>
                 <Animated.View style={{ opacity: v.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }}><Icon name={t.icon} size={26} color="#FFFFFF" stroke={2} /></Animated.View>
-                <Animated.View style={[StyleSheet.absoluteFill, { opacity: v }]}><Icon name={t.icon} size={26} color={BAR_COLOR} stroke={2.5} /></Animated.View>
+                <Animated.View style={[StyleSheet.absoluteFill, { opacity: v }]}><Icon name={t.icon} size={26} color={C.tabActive} stroke={2.5} /></Animated.View>
               </Animated.View>
               {n > 0 && <View style={st.badge}><Text style={st.badgeText}>{n > 99 ? '99+' : n}</Text></View>}
             </Pressable>
@@ -91,7 +92,7 @@ export function TabBar({ activeRoute, onSelect, badges = {} }: Props) {
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   wrap: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: C.bg, overflow: 'hidden' },
   shape: { position: 'absolute', left: 0, top: 0 },
   corners: { position: 'absolute', left: 0, top: 0 },
@@ -101,5 +102,5 @@ const st = StyleSheet.create({
     position: 'absolute', top: 8, right: '50%', marginRight: -24, minWidth: 20, height: 20, borderRadius: 10, backgroundColor: C.yellow,
     borderWidth: 2, borderColor: BAR_COLOR, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4,
   },
-  badgeText: { fontFamily: F.heavy, fontSize: 11, color: C.ink },
-});
+  badgeText: { fontFamily: F.heavy, fontSize: 11, color: C.onYellow },
+}));

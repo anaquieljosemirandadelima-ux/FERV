@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, SectionList, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useNotificationState } from '@/context/NotificationProvider';
 import { Avatar, useProfile } from '@/components/ContactRow';
@@ -9,7 +9,7 @@ import { PressScale, Screen } from '@/components/ui';
 import { useTabBarSpace } from '@/components/TabBar';
 import type { Activity } from '@/lib/notificationState';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 function group(t: number) {
   const d = new Date(t), now = new Date(), y = new Date(); y.setDate(now.getDate() - 1);
@@ -28,6 +28,7 @@ function kind(e: Activity): IconName {
 
 // Notificações igual ao protótipo: grupos Hoje/Ontem, foto com selo do tipo, fundo amarelo claro e ponto quando não lida.
 export default function Notificacoes() {
+  const { C } = useTheme(); const st = useSt();
   const tabSpace = useTabBarSpace();
   const router = useRouter(), state = useNotificationState();
   const [error, setError] = useState('');
@@ -65,14 +66,15 @@ export default function Notificacoes() {
 }
 
 function Row({ e, unread, onPress }: { e: Activity; unread: boolean; onPress: () => void }) {
+  const { C } = useTheme(); const st = useSt();
   const { profile } = useProfile(e.other);
   const time = new Date(e.time).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const text = e.message.charAt(0).toLowerCase() + e.message.slice(1);
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [st.row, unread ? { backgroundColor: '#FEFCE8' } : null, pressed ? { backgroundColor: C.line } : null]} accessibilityRole="button">
+    <Pressable onPress={onPress} style={({ pressed }) => [st.row, unread ? { backgroundColor: C.notice } : null, pressed ? { backgroundColor: C.line } : null]} accessibilityRole="button">
       <View>
         <Avatar uri={profile?.photoURL} size={52} />
-        <View style={st.kind}><Icon name={kind(e)} size={14} stroke={2.4} /></View>
+        <View style={st.kind}><Icon name={kind(e)} size={14} stroke={2.4} color={C.onYellow} /></View>
       </View>
       <Text style={st.text}><Text style={st.who}>{profile?.displayName ?? 'Alguém'}</Text> {text}{'\n'}<Text style={st.time}>{time}</Text></Text>
       {unread ? <Enter kind="pop"><View style={st.dot} /></Enter> : null}
@@ -80,7 +82,7 @@ function Row({ e, unread, onPress }: { e: Activity; unread: boolean; onPress: ()
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingLeft: 20, paddingRight: 16, paddingBottom: 6, flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.7, color: C.ink },
   readAll: { minHeight: 40, maxWidth: 118, paddingHorizontal: 14, paddingVertical: 5, borderRadius: 20, backgroundColor: C.yellowSoft, justifyContent: 'center' },
@@ -97,4 +99,4 @@ const st = StyleSheet.create({
   emptyIcon: { width: 96, height: 96, borderRadius: 48, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { marginTop: 6, fontFamily: F.heavy, fontSize: 18, color: C.ink, textAlign: 'center' },
   emptyText: { fontFamily: F.regular, fontSize: 15, lineHeight: 22, color: C.text2, textAlign: 'center' },
-});
+}));

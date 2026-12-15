@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { useAuth } from '@/context/AuthProvider';
@@ -11,10 +11,11 @@ import { GhostButton, PressScale, PrimaryButton, Screen, Sheet } from '@/compone
 import { TAB_BAR_SPACE, useTabBarSpace } from '@/components/TabBar';
 import { ALBUM_DAYS, archiveAlbum, createAlbum, fetchAlbumCounts, grantAlbum, itemsLabel, renameAlbum, revokeAlbum, watchAlbums, watchShares, watchSharedAlbum, type Album, type AlbumShare } from '@/lib/albums';
 import { friendlyError } from '@/lib/errors';
-import { C, F, T } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Álbuns igual ao protótipo: "Novo" no topo, abas Meus / Comigo, grade de capas com cadeado e cartão "Novo álbum".
 export default function Albuns() {
+  const { C, T } = useTheme(); const st = useSt();
   const tabSpace = useTabBarSpace();
   const uid = useAuth().user?.uid ?? '', router = useRouter();
   const [albums, setAlbums] = useState<Album[]>([]), [outgoing, setOutgoing] = useState<AlbumShare[]>([]), [incoming, setIncoming] = useState<AlbumShare[]>([]);
@@ -46,7 +47,7 @@ export default function Albuns() {
       <View style={st.header}>
         <Enter kind="drop"><Icon name="albums" size={28} stroke={2.2} /></Enter>
         <Enter kind="drop" delay={30} style={{ flex: 1 }}><Text style={st.title} accessibilityRole="header">Álbuns</Text></Enter>
-        <Enter kind="drop" delay={60}><PressScale onPress={() => setNaming({ id: null, title: '' })} label="Novo álbum" style={st.newBtn}><Icon name="plus" size={20} stroke={2.6} /><Text style={st.newText}>Novo</Text></PressScale></Enter>
+        <Enter kind="drop" delay={60}><PressScale onPress={() => setNaming({ id: null, title: '' })} label="Novo álbum" style={st.newBtn}><Icon name="plus" size={20} stroke={2.6} color={C.onYellow} /><Text style={st.newText}>Novo</Text></PressScale></Enter>
       </View>
       <View style={st.seg}>
         {(['mine', 'shared'] as const).map((t) => <PressScale key={t} onPress={() => setTab(t)} role="tab" label={t === 'mine' ? 'Meus' : 'Comigo'} style={[st.segBtn, tab === t ? st.segOn : null]}><Text style={[st.segText, tab === t ? { fontFamily: F.heavy } : null]}>{t === 'mine' ? 'Meus (' + albums.length + ')' : 'Comigo (' + live.length + ')'}</Text></PressScale>)}
@@ -63,7 +64,7 @@ export default function Albuns() {
                   <View style={[st.cover, { width: card, height: card * 1.05 }]}>
                     <View style={st.lockTag}><Icon name="lock" size={13} color="#FFFFFF" stroke={2.4} /><Text style={st.lockText}>{n ? n : 'Privado'}</Text></View>
                     <Icon name="albums" size={40} color={C.borderStrong} />
-                    <PressScale onPress={() => { setManage(a); setViewer(null); setConfirm(false); }} label={'Opções de ' + a.title} style={st.more}><Icon name="edit" size={16} stroke={2.2} /></PressScale>
+                    <PressScale onPress={() => { setManage(a); setViewer(null); setConfirm(false); }} label={'Opções de ' + a.title} style={st.more}><Icon name="edit" size={16} stroke={2.2} color={C.onYellow} /></PressScale>
                   </View>
                   <Text style={st.albumTitle} numberOfLines={1}>{a.title}</Text>
                   <Text style={st.albumMeta}>{counts && counts[a.id] !== undefined ? itemsLabel(counts[a.id]) : n ? n + (n === 1 ? ' pessoa vê' : ' pessoas veem') : 'Só você'}</Text>
@@ -98,7 +99,7 @@ export default function Albuns() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
             {others.map((id) => <Contact key={id} uid={id} on={viewer === id} onPress={() => setViewer(id)} />)}
           </ScrollView>
-          <View style={{ flexDirection: 'row', gap: 8 }}>{ALBUM_DAYS.map((d) => <PressScale key={d} onPress={() => setDays(d)} label={d + ' dias'} style={[st.pill, days === d ? st.pillOn : null]}><Text style={st.pillText}>{d === 1 ? '24 horas' : d + ' dias'}</Text></PressScale>)}</View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>{ALBUM_DAYS.map((d) => <PressScale key={d} onPress={() => setDays(d)} label={d + ' dias'} style={[st.pill, days === d ? st.pillOn : null]}><Text style={[st.pillText, days === d ? { color: C.onYellow } : null]}>{d === 1 ? '24 horas' : d + ' dias'}</Text></PressScale>)}</View>
           <PrimaryButton title="Liberar acesso" disabled={!viewer} loading={busy} onPress={() => { if (viewer && manage) void act(() => grantAlbum(uid, manage.id, viewer, days)); }} />
           {manage && outgoing.some((s) => s.albumId === manage.id) ? <Text style={st.section}>Quem vê</Text> : null}
           {outgoing.filter((s) => s.albumId === manage?.id).map((s) => <Viewer key={s.id} share={s} onRevoke={() => void act(() => revokeAlbum(s.id))} />)}
@@ -109,6 +110,7 @@ export default function Albuns() {
 }
 
 function SharedCard({ share, width, onOpen }: { share: AlbumShare; width: number; onOpen: () => void }) {
+  const st = useSt();
   const [album, setAlbum] = useState<Album | null>(null), { profile } = useProfile(share.owner);
   useEffect(() => { setAlbum(null); const left = share.expiresAt.toMillis() - Date.now(); if (left <= 0) return; const stop = watchSharedAlbum(share.albumId, setAlbum, () => setAlbum(null)); const t = setTimeout(() => { setAlbum(null); stop(); }, Math.min(left, 2147483647)); return () => { clearTimeout(t); stop(); }; }, [share.albumId, share.expiresAt]);
   if (!album) return null;
@@ -125,23 +127,25 @@ function SharedCard({ share, width, onOpen }: { share: AlbumShare; width: number
 }
 
 function Contact({ uid, on, onPress }: { uid: string; on: boolean; onPress: () => void }) {
+  const { C } = useTheme(); const st = useSt();
   const { profile } = useProfile(uid);
   return <PressScale onPress={onPress} label={profile?.displayName ?? 'Contato'} style={{ alignItems: 'center', gap: 6, width: 70, opacity: on ? 1 : 0.75 }}><Avatar uri={profile?.photoURL} size={60} ring={on} /><Text style={[st.albumMeta, on ? { fontFamily: F.bold, color: C.ink } : null]} numberOfLines={1}>{profile?.displayName ?? ' '}</Text></PressScale>;
 }
 
 function Viewer({ share, onRevoke }: { share: AlbumShare; onRevoke: () => void }) {
+  const st = useSt();
   const { profile } = useProfile(share.viewer), live = share.expiresAt.toMillis() > Date.now();
   return <View style={st.viewer}><Avatar uri={profile?.photoURL} size={40} /><View style={{ flex: 1 }}><Text style={st.albumTitle}>{profile?.displayName ?? 'Contato'}</Text><Text style={st.albumMeta}>{live ? 'Até ' + share.expiresAt.toDate().toLocaleDateString('pt-BR') : 'Expirado'}</Text></View><PressScale onPress={onRevoke} label="Revogar" style={st.revoke}><Text style={st.revokeText}>Revogar</Text></PressScale></View>;
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingLeft: 20, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
   title: { fontFamily: F.heavy, fontSize: 28, letterSpacing: -0.7, color: C.ink },
   newBtn: { height: 44, paddingHorizontal: 16, borderRadius: 22, backgroundColor: C.yellow, flexDirection: 'row', alignItems: 'center', gap: 6 },
-  newText: { fontFamily: F.heavy, fontSize: 16, color: C.ink },
+  newText: { fontFamily: F.heavy, fontSize: 16, color: C.onYellow },
   seg: { marginTop: 14, marginHorizontal: 20, padding: 4, borderRadius: 26, backgroundColor: C.field, flexDirection: 'row' },
   segBtn: { flex: 1, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  segOn: { backgroundColor: C.bg, shadowColor: C.ink, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  segOn: { backgroundColor: C.segOn, shadowColor: C.shadow, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   segText: { fontFamily: F.semibold, fontSize: 16, color: C.ink },
   err: { marginHorizontal: 20, marginTop: 8, fontFamily: F.regular, fontSize: 13, color: C.danger },
   body: { padding: 20, gap: 14, paddingBottom: TAB_BAR_SPACE + 40 },
@@ -163,4 +167,4 @@ const st = StyleSheet.create({
   viewer: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   revoke: { height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: C.dangerSoft, justifyContent: 'center' },
   revokeText: { fontFamily: F.bold, fontSize: 13, color: C.danger },
-});
+}));

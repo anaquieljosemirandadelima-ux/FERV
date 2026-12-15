@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { LogoTile } from '@/components/Logo';
 import { GoogleLogo } from '@/components/GoogleLogo';
@@ -9,10 +9,11 @@ import { OperationalNotices, type NoticeKind } from '@/components/OperationalNot
 import { BackHeader, PressScale, Screen } from '@/components/ui';
 import { signInWithGoogle } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
-import { C, F, T } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Entrar: só Google. Sem e-mail, telefone ou senha (igual ao protótipo aprovado).
 export default function Entrar() {
+  const { C, T } = useTheme(); const st = useSt();
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,14 +66,14 @@ export default function Entrar() {
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   body: { flex: 1, paddingHorizontal: 24, paddingBottom: 20, paddingTop: 10 },
   top: { alignItems: 'center', gap: 6 },
-  tileShadow: { borderRadius: 27, shadowColor: C.ink, shadowOpacity: 0.18, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
-  google: { height: 58, borderRadius: 29, borderWidth: 1.5, borderColor: C.border, backgroundColor: C.bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, shadowColor: C.ink, shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  tileShadow: { borderRadius: 27, shadowColor: C.shadow, shadowOpacity: 0.18, shadowRadius: 24, shadowOffset: { width: 0, height: 10 }, elevation: 8 },
+  google: { height: 58, borderRadius: 29, borderWidth: 1.5, borderColor: C.border, backgroundColor: C.bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, shadowColor: C.shadow, shadowOpacity: 0.06, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   googleText: { fontFamily: F.heavy, fontSize: 17, color: C.ink },
-  info: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: '#FEFCE8' },
+  info: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: C.notice },
   infoText: { flex: 1, fontFamily: F.regular, fontSize: 14, lineHeight: 20, color: C.text2 },
   b: { fontFamily: F.heavy, color: C.ink },
   terms: { marginTop: 'auto', textAlign: 'center', fontFamily: F.regular, fontSize: 13, lineHeight: 19, color: C.text2 },
-});
+}));

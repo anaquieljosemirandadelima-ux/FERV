@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import Svg, { Path } from 'react-native-svg';
@@ -10,13 +10,14 @@ import { GhostButton, PressScale, PrimaryButton, Screen } from '@/components/ui'
 import { pickImage } from '@/lib/imageData';
 import { requestVerification, watchMyVerification, type VerificationState } from '@/lib/verification';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Tela "Verifique seu perfil" do protótipo. A selfie vai para a fila da Moderação; quem compara é uma pessoa
 // moderadora (não existe reconhecimento facial automático). O selo só é gravado pelo moderador.
 const STEPS = ['Tire uma selfie fazendo um joinha 👍', 'A gente compara com as fotos do seu perfil', 'Pronto: seu perfil ganha o selo'];
 
 export default function VerificarPerfil() {
+  const { C } = useTheme(); const st = useSt();
   const router = useRouter(), { user, profile } = useAuth(), uid = user?.uid ?? '';
   const [state, setState] = useState<VerificationState | null>(null), [selfie, setSelfie] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -44,7 +45,7 @@ export default function VerificarPerfil() {
         <Enter kind="pop" style={{ alignItems: 'center' }}>
           <Svg width={76} height={76} viewBox="0 0 24 24">
             <Path d="M12 1.8l2.6 1.9 3.2-.2 1 3 2.7 1.8-1 3.1 1 3.1-2.7 1.8-1 3-3.2-.2L12 22.2l-2.6-1.9-3.2.2-1-3-2.7-1.8 1-3.1-1-3.1 2.7-1.8 1-3 3.2.2z" fill={C.yellow} />
-            <Path d="M8 12.2l2.7 2.7L16.2 9.4" fill="none" stroke={C.ink} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+            <Path d="M8 12.2l2.7 2.7L16.2 9.4" fill="none" stroke={C.onYellow} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
           </Svg>
         </Enter>
         <Enter kind="rise" delay={40}><Text style={st.title} accessibilityRole="header">{title}</Text></Enter>
@@ -68,7 +69,7 @@ export default function VerificarPerfil() {
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { height: 56, paddingHorizontal: 12, justifyContent: 'center' },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   body: { paddingHorizontal: 24, paddingBottom: 24, gap: 12 },
@@ -79,9 +80,9 @@ const st = StyleSheet.create({
   numText: { fontFamily: F.heavy, fontSize: 18, color: C.ink },
   stepText: { flex: 1, fontFamily: F.regular, fontSize: 16, lineHeight: 22, color: C.ink },
   privacy: { flexDirection: 'row', gap: 8, marginTop: 14, paddingRight: 10 },
-  privacyText: { flex: 1, fontFamily: F.regular, fontSize: 13, lineHeight: 19, color: '#374151' },
+  privacyText: { flex: 1, fontFamily: F.regular, fontSize: 13, lineHeight: 19, color: C.text2 },
   selfie: { width: 220, height: 290, borderRadius: 24, backgroundColor: C.field, marginTop: 12 },
   note: { fontFamily: F.regular, fontSize: 14, color: C.text2 },
   err: { fontFamily: F.regular, fontSize: 13, color: C.danger, textAlign: 'center' },
   footer: { paddingHorizontal: 24, paddingBottom: 12, gap: 8 },
-});
+}));

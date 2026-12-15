@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Keyboard, Pressable, Text, View } from 'react-native';
 import { Image } from 'expo-image';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 import { FilledIcon } from './Icon';
 
 // Painel de anexos no estilo do WhatsApp para Android: fica embaixo do campo de mensagem,
@@ -35,6 +35,7 @@ type Props = {
 };
 
 export function AttachPanel({ recents, photosPermission, onAction, onPickRecent, onAskPhotos, onClose, once = false, onToggleOnce }: Props) {
+  const { C } = useTheme(); const st = useSt();
   const y = useRef(new Animated.Value(24)).current;
   const op = useRef(new Animated.Value(0)).current;
 
@@ -92,9 +93,9 @@ export function AttachPanel({ recents, photosPermission, onAction, onPickRecent,
   );
 }
 
-const st = StyleSheet.create({
-  panel: { backgroundColor: C.bg, borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingTop: 2, gap: 14,
-    shadowColor: C.ink, shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: -8 }, elevation: 6 },
+const useSt = makeStyles(({ C }) => ({
+  panel: { backgroundColor: C.surface, borderTopLeftRadius: 26, borderTopRightRadius: 26, paddingTop: 2, gap: 14,
+    shadowColor: C.shadow, shadowOpacity: 0.08, shadowRadius: 12, shadowOffset: { width: 0, height: -8 }, elevation: 6 },
   handleHit: { alignSelf: 'center', width: 80, height: 22, alignItems: 'center', justifyContent: 'center' },
   handle: { width: 40, height: 5, borderRadius: 3, backgroundColor: C.borderStrong },
   row: { flexDirection: 'row', gap: 8, paddingHorizontal: 12 },
@@ -106,10 +107,10 @@ const st = StyleSheet.create({
   img: { width: '100%', height: '100%' },
   empty: { padding: 16, fontFamily: F.regular, fontSize: 14, color: C.text3 },
   once: { alignSelf: 'flex-start', marginHorizontal: 12, height: 36, paddingLeft: 6, paddingRight: 14, borderRadius: 18, borderWidth: 1.5, borderColor: C.border, flexDirection: 'row', alignItems: 'center', gap: 8 },
-  onceOn: { borderColor: C.yellow, backgroundColor: '#FEF3C7' },
+  onceOn: { borderColor: C.yellow, backgroundColor: C.yellowSoft },
   onceBadge: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: C.ink, alignItems: 'center', justifyContent: 'center' },
   onceBadgeText: { fontFamily: F.bold, fontSize: 12, color: C.ink },
   onceText: { fontFamily: F.semibold, fontSize: 14, color: C.ink },
   ask: { marginHorizontal: 12, marginBottom: 12, padding: 14, borderRadius: 16, backgroundColor: C.field },
   askText: { fontFamily: F.semibold, fontSize: 14, color: C.ink, textAlign: 'center' },
-});
+}));

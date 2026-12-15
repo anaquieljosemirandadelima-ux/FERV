@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthProvider';
 import { usePrivateList, useRelations } from '@/components/SocialUI';
@@ -10,10 +10,11 @@ import { PressScale, Screen } from '@/components/ui';
 import { cancelRequest, respond, type Relation } from '@/lib/social';
 import { latestFirst, requestTime, visibleRelations } from '@/lib/interactions';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // "Solicitações" do protótipo: cartões com foto em anel amarelo e botões Recusar / Aceitar.
 export default function Solicitacoes() {
+  const { C } = useTheme(); const st = useSt();
   const uid = useAuth().user?.uid ?? '', router = useRouter();
   const rel = useRelations('requests', uid), blocks = usePrivateList('blocks', uid);
   const [tab, setTab] = useState<'in' | 'out'>('in'), [busy, setBusy] = useState(''), [error, setError] = useState('');
@@ -50,6 +51,7 @@ export default function Solicitacoes() {
 }
 
 function RequestCard({ r, mine, busy, onOpen, onAccept, onDecline, onCancel }: { r: Relation; mine: boolean; busy: boolean; onOpen: (uid: string) => void; onAccept: () => void; onDecline: () => void; onCancel: () => void }) {
+  const { C } = useTheme(); const st = useSt();
   const other = mine ? r.to : r.from, { profile, checked } = useProfile(other);
   if (checked && !profile) {
     // Perfil oculto ou excluído: a solicitação continua podendo ser cancelada ou recusada.
@@ -75,26 +77,26 @@ function RequestCard({ r, mine, busy, onOpen, onAccept, onDecline, onCancel }: {
       ) : (
         <View style={st.actions}>
           <PressScale onPress={onDecline} disabled={busy} label="Recusar" style={[st.decline, { flex: 1 }]}><Text style={st.btnText}>Recusar</Text></PressScale>
-          <PressScale onPress={onAccept} disabled={busy} label="Aceitar" style={[st.accept, { flex: 1 }]}>{busy ? <ActivityIndicator color={C.ink} /> : <Text style={st.btnText}>Aceitar</Text>}</PressScale>
+          <PressScale onPress={onAccept} disabled={busy} label="Aceitar" style={[st.accept, { flex: 1 }]}>{busy ? <ActivityIndicator color={C.onYellow} /> : <Text style={[st.btnText, { color: C.onYellow }]}>Aceitar</Text>}</PressScale>
         </View>
       )}
     </View>
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { paddingTop: 14, paddingLeft: 6, paddingRight: 16, flexDirection: 'row', alignItems: 'center', gap: 4 },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, fontFamily: F.heavy, fontSize: 22, letterSpacing: -0.4, color: C.ink },
   lead: { marginTop: 4, marginHorizontal: 24, fontFamily: F.regular, fontSize: 16, color: C.text2 },
   seg: { marginTop: 14, marginHorizontal: 20, padding: 4, borderRadius: 26, backgroundColor: C.field, flexDirection: 'row' },
   segBtn: { flex: 1, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
-  segOn: { backgroundColor: C.bg, shadowColor: C.ink, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  segOn: { backgroundColor: C.segOn, shadowColor: C.shadow, shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   segText: { fontFamily: F.semibold, fontSize: 15, color: C.ink },
   err: { marginHorizontal: 20, marginTop: 8, fontFamily: F.regular, fontSize: 13, color: C.danger },
   body: { padding: 20, gap: 14, paddingBottom: 40 },
   empty: { marginTop: 30, textAlign: 'center', fontFamily: F.regular, fontSize: 16, color: C.text2 },
-  card: { padding: 14, gap: 12, borderRadius: 24, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, shadowColor: C.ink, shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  card: { padding: 14, gap: 12, borderRadius: 24, borderWidth: 1, borderColor: C.line, backgroundColor: C.bg, shadowColor: C.shadow, shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   name: { fontFamily: F.heavy, fontSize: 18, color: C.ink },
   meta: { fontFamily: F.regular, fontSize: 14, color: C.text2 },
@@ -104,4 +106,4 @@ const st = StyleSheet.create({
   decline: { height: 48, borderRadius: 24, borderWidth: 1, borderColor: C.border, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' },
   accept: { height: 48, borderRadius: 24, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
   btnText: { fontFamily: F.heavy, fontSize: 16, color: C.ink },
-});
+}));

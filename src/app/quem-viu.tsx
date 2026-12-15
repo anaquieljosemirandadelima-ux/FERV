@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/context/AuthProvider';
 import { usePrivateList } from '@/components/SocialUI';
@@ -13,11 +13,12 @@ import { readProfile } from '@/lib/social';
 import { recallPerson, rememberPerson } from '@/lib/personCache';
 import { cardPhoto, type PublicProfile } from '@/lib/profile';
 import { friendlyError } from '@/lib/errors';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Tela "Quem viu seu perfil" do protótipo: total dos últimos 7 dias, barras por dia e lista de visitantes.
 // Uma visita = um visitante em um dia. Registros com mais de 7 dias são apagados pelo servidor.
 export default function QuemViu() {
+  const { C } = useTheme(); const st = useSt();
   const router = useRouter(), uid = useAuth().user?.uid ?? '';
   const [rows, setRows] = useState<ProfileView[] | null>(null), [error, setError] = useState(''), [people, setPeople] = useState<Record<string, PublicProfile | null>>({});
   const blocks = usePrivateList('blocks', uid);
@@ -48,7 +49,7 @@ export default function QuemViu() {
             <View style={st.cardTop}><Text style={st.cardLabel}>Últimos 7 dias</Text><Text style={st.total}>{summary.total} {summary.total === 1 ? 'visita' : 'visitas'}</Text></View>
             <View style={st.bars}>
               {summary.bars.map((b, i) => <View key={i} style={st.barCol}>
-                <View style={st.barArea}><View style={[st.bar, { height: 8 + Math.round((b.count / max) * 52), backgroundColor: b.today ? C.yellow : '#FDE68A' }]} /></View>
+                <View style={st.barArea}><View style={[st.bar, { height: 8 + Math.round((b.count / max) * 52), backgroundColor: b.today ? C.yellow : C.yellowLight }]} /></View>
                 <Text style={st.barLabel}>{b.label}</Text>
               </View>)}
             </View>
@@ -77,25 +78,25 @@ export default function QuemViu() {
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   header: { height: 64, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 6 },
   back: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   title: { flex: 1, fontFamily: F.heavy, fontSize: 22, letterSpacing: -0.4, color: C.ink },
-  card: { borderRadius: 24, backgroundColor: '#FEF9E7', padding: 16, gap: 14 },
+  card: { borderRadius: 24, backgroundColor: C.noticeWarm, padding: 16, gap: 14 },
   cardTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cardLabel: { fontFamily: F.bold, fontSize: 15, color: '#374151' },
+  cardLabel: { fontFamily: F.bold, fontSize: 15, color: C.text2 },
   total: { fontFamily: F.heavy, fontSize: 26, letterSpacing: -0.5, color: C.ink },
   bars: { flexDirection: 'row', gap: 10 },
   barCol: { flex: 1, alignItems: 'center', gap: 6 },
   barArea: { height: 60, width: '100%', justifyContent: 'flex-end' },
   bar: { width: '100%', borderRadius: 8 },
-  barLabel: { fontFamily: F.regular, fontSize: 12, color: '#374151' },
-  section: { marginTop: 22, marginBottom: 8, fontFamily: F.heavy, fontSize: 15, letterSpacing: 0.4, color: '#374151' },
+  barLabel: { fontFamily: F.regular, fontSize: 12, color: C.text2 },
+  section: { marginTop: 22, marginBottom: 8, fontFamily: F.heavy, fontSize: 15, letterSpacing: 0.4, color: C.text2 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 10 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   name: { fontFamily: F.heavy, fontSize: 18, color: C.ink, flexShrink: 1 },
   meta: { fontFamily: F.regular, fontSize: 15, color: C.text2 },
-  ago: { fontFamily: F.regular, fontSize: 14, color: '#374151' },
+  ago: { fontFamily: F.regular, fontSize: 14, color: C.text2 },
   empty: { fontFamily: F.regular, fontSize: 15, color: C.text2, marginTop: 8 },
   err: { fontFamily: F.regular, fontSize: 13, color: C.danger },
-});
+}));

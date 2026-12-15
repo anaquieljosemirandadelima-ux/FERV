@@ -1,11 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
-import {Animated,PanResponder,Pressable,StyleSheet,Text,View,Linking} from 'react-native';
+import {Animated,PanResponder,Pressable,Text,View,Linking} from 'react-native';
 import {useAudioRecorder,useAudioRecorderState,RecordingPresets,requestRecordingPermissionsAsync,getRecordingPermissionsAsync,setAudioModeAsync} from 'expo-audio';
 import {Icon} from './Icon';
 import {readRecording,type PickedMedia} from '@/lib/mediaPicker';
 import {removeTemporaryMedia} from '@/lib/tempMedia';
 import {friendlyError} from '@/lib/errors';
-import {C,F} from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 // Voz em AAC mono 32 kbps (~4 KB/s): 8 minutos cabem no limite do servidor.
 const VOICE={...RecordingPresets.HIGH_QUALITY,sampleRate:22050,numberOfChannels:1,bitRate:32000};
 const MAX_MS=480000,MIN_MS=700,CANCEL_DX=-90,LOCK_DY=-70;
@@ -16,6 +16,7 @@ type Mode='idle'|'hold'|'locked';
 // Microfone como no protótipo: segure para gravar, solte para enviar, deslize para a esquerda para cancelar,
 // deslize para cima para travar (aí aparecem apagar, pausar e enviar). Gravações de até 8 minutos.
 export function VoiceButton({onSend,onError,disabled}:{onSend:(f:PickedMedia)=>Promise<void>;onError:(m:string)=>void;disabled?:boolean}){
+  const { C } = useTheme(); const st = useSt();
  const recorder=useAudioRecorder(VOICE),state=useAudioRecorderState(recorder,200);
  const [mode,setModeState]=useState<Mode>('idle'),[cancelling,setCancelling]=useState(false),[paused,setPaused]=useState(false);
  const modeRef=useRef<Mode>('idle'),holding=useRef(false),cancel=useRef(false),starting=useRef<Promise<boolean>|null>(null),startedAt=useRef(0),stopping=useRef(false),duration=useRef(0);
@@ -79,7 +80,7 @@ export function VoiceButton({onSend,onError,disabled}:{onSend:(f:PickedMedia)=>P
   <Pressable onPress={()=>{cancel.current=true;void finish();}} accessibilityRole="button" accessibilityLabel="Apagar gravação" style={st.trash}><Icon name="trash" size={24} color={RED} stroke={2.2}/></Pressable>
   <View style={st.pill}><Animated.View style={[st.rec,paused?null:blink]}/><Text style={st.time}>{clock(state.durationMillis)}</Text></View>
   <Pressable onPress={togglePause} accessibilityRole="button" accessibilityLabel={paused?'Continuar gravação':'Pausar gravação'} style={st.pause}>{paused?<Icon name="mic" size={20} color={RED} stroke={2.2}/>:<View style={{flexDirection:'row',gap:4}}><View style={st.bar1}/><View style={st.bar1}/></View>}</Pressable>
-  <Pressable onPress={()=>{cancel.current=false;void finish();}} accessibilityRole="button" accessibilityLabel="Enviar áudio" style={st.btn}><Icon name="send" size={22} stroke={2.2}/></Pressable>
+  <Pressable onPress={()=>{cancel.current=false;void finish();}} accessibilityRole="button" accessibilityLabel="Enviar áudio" style={st.btn}><Icon name="send" size={22} stroke={2.2} color={C.onYellow}/></Pressable>
  </Animated.View>;
  return <>
   {active?<View style={st.bar} pointerEvents="none">
@@ -92,17 +93,17 @@ export function VoiceButton({onSend,onError,disabled}:{onSend:(f:PickedMedia)=>P
   </Animated.View>:null}
   <View {...pan.panHandlers} accessible accessibilityRole="button" accessibilityLabel="Segure para gravar áudio" style={st.hit}>
    {active?<Animated.View style={[st.halo,{transform:[{scale:ring}]}]}/>:null}
-   <View style={[st.btn,active?st.btnOn:null]}><Icon name="mic" size={22} stroke={2.2} color={active?'#FFFFFF':C.ink}/></View>
+   <View style={[st.btn,active?st.btnOn:null]}><Icon name="mic" size={22} stroke={2.2} color={active?'#FFFFFF':C.onYellow}/></View>
   </View>
  </>;
 }
-const st=StyleSheet.create({
+const useSt=makeStyles(({ C }) => ({
  hit:{width:50,height:50,alignItems:'center',justifyContent:'center'},
  btn:{width:50,height:50,borderRadius:25,backgroundColor:C.yellow,alignItems:'center',justifyContent:'center'},
  btnOn:{backgroundColor:RED,transform:[{scale:1.18}]},
  halo:{position:'absolute',width:70,height:70,borderRadius:35,backgroundColor:'rgba(220,38,38,.18)'},
  bar:{position:'absolute',left:0,right:62,top:0,bottom:0,flexDirection:'row',alignItems:'center',gap:10,paddingLeft:16,backgroundColor:C.bg,zIndex:2},
- lockHint:{position:'absolute',right:10,bottom:66,width:50,height:66,borderRadius:25,backgroundColor:C.bg,alignItems:'center',justifyContent:'center',gap:4,borderWidth:1,borderColor:C.line,shadowColor:C.ink,shadowOpacity:.12,shadowRadius:10,shadowOffset:{width:0,height:4},elevation:5,zIndex:3},
+ lockHint:{position:'absolute',right:10,bottom:66,width:50,height:66,borderRadius:25,backgroundColor:C.bg,alignItems:'center',justifyContent:'center',gap:4,borderWidth:1,borderColor:C.line,shadowColor: C.shadow,shadowOpacity:.12,shadowRadius:10,shadowOffset:{width:0,height:4},elevation:5,zIndex:3},
  rec:{width:12,height:12,borderRadius:6,backgroundColor:RED},
  time:{fontFamily:F.bold,fontSize:17,color:C.ink,minWidth:44},
  hint:{flex:1,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:6},
@@ -112,4 +113,4 @@ const st=StyleSheet.create({
  pill:{flex:1,height:48,borderRadius:24,backgroundColor:C.field,flexDirection:'row',alignItems:'center',gap:10,paddingHorizontal:16},
  pause:{width:48,height:48,borderRadius:24,borderWidth:2,borderColor:RED,alignItems:'center',justifyContent:'center'},
  bar1:{width:4,height:14,borderRadius:2,backgroundColor:RED},
-});
+}));

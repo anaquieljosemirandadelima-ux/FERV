@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LogoTile } from '@/components/Logo';
 import { Enter } from '@/components/Motion';
 import { PressScale } from '@/components/ui';
 import { Icon } from '@/components/Icon';
-import { C, F } from '@/theme';
+import { F, makeStyles } from '@/theme';
 
 // Teclado de PIN igual ao protótipo: logo, 4 bolinhas e teclado 3x4. Treme quando erra.
 export function PinPad({ title, subtitle, onDone, onCancel }: { title: string; subtitle: string; onDone: (pin: string) => Promise<boolean>; onCancel?: () => void }) {
+  const st = useSt();
   const [pin, setPin] = useState(''), shake = useRef(new Animated.Value(0)).current, busy = useRef(false);
   useEffect(() => {
     if (pin.length !== 4 || busy.current) return;
@@ -41,7 +42,7 @@ export function PinPad({ title, subtitle, onDone, onCancel }: { title: string; s
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   wrap: { flex: 1, backgroundColor: C.bg, paddingHorizontal: 30, paddingBottom: 30 },
   title: { fontFamily: F.heavy, fontSize: 24, color: C.ink },
   sub: { fontFamily: F.regular, fontSize: 15, color: C.text2 },
@@ -53,4 +54,4 @@ const st = StyleSheet.create({
   key0: { width: '30%', height: 72, alignItems: 'center', justifyContent: 'center' },
   num: { fontFamily: F.semibold, fontSize: 28, color: C.ink },
   cancel: { fontFamily: F.bold, fontSize: 15, color: C.ink },
-});
+}));

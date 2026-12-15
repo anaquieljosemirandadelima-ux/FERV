@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
+import { AppState, Modal, Text, View } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { PinPad } from '@/components/PinPad';
 import { Enter } from '@/components/Motion';
 import { PressScale, PrimaryButton } from '@/components/ui';
 import { checkPin, hasPin } from '@/lib/pinLock';
-import { C, F } from '@/theme';
+import { F, useTheme, makeStyles } from '@/theme';
 
 // Bloqueio por PIN: pede ao abrir e ao voltar depois de 30 s em segundo plano.
 export function PinGate({ enabled }: { enabled: boolean }) {
@@ -27,6 +27,7 @@ export function PinGate({ enabled }: { enabled: boolean }) {
 
 // Tela "Sem conexão" do protótipo, mostrada quando o aparelho fica sem internet.
 export function OfflineGate({ enabled }: { enabled: boolean }) {
+  const { C } = useTheme(); const st = useSt();
   const [offline, setOffline] = useState(false), [dismissed, setDismissed] = useState(false), [checking, setChecking] = useState(false);
   useEffect(() => NetInfo.addEventListener((s) => { const off = s.isConnected === false || s.isInternetReachable === false; setOffline(off); if (!off) setDismissed(false); }), []);
   const retry = async () => { setChecking(true); try { const s = await NetInfo.refresh(); setOffline(s.isConnected === false || s.isInternetReachable === false); } finally { setChecking(false); } };
@@ -52,10 +53,10 @@ export function OfflineGate({ enabled }: { enabled: boolean }) {
   );
 }
 
-const st = StyleSheet.create({
+const useSt = makeStyles(({ C }) => ({
   wrap: { flex: 1, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center', padding: 30, gap: 18 },
   circle: { width: 170, height: 170, borderRadius: 85, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   title: { fontFamily: F.heavy, fontSize: 26, color: C.ink },
   sub: { fontFamily: F.regular, fontSize: 16, lineHeight: 24, color: C.text2, textAlign: 'center' },
   link: { fontFamily: F.bold, fontSize: 15, color: C.ink },
-});
+}));

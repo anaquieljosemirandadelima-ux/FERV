@@ -6,8 +6,9 @@ import {GhostButton,PrimaryButton,Notice} from './ui';
 import {pickMedia,readRecording,type PickedMedia} from '@/lib/mediaPicker';
 import {friendlyError} from '@/lib/errors';
 import {DIRECT_MAX,MEDIA_MAX} from '@/lib/mediaCrypto';
-import {T,C} from '@/theme';
+import { useTheme } from '@/theme';
 export function ChatMediaActions({disabled,onSend,direct,onDirect,open:forced}:{disabled:boolean;onSend:(file:PickedMedia)=>Promise<void>;direct?:boolean;onDirect?:(file:PickedMedia)=>Promise<void>;open?:boolean}){
+  const { C, T } = useTheme();
  const [own,setOpen]=useState(false),open=forced??own,[busy,setBusy]=useState(false),[error,setError]=useState(''),[directMode,setDirectMode]=useState(false),[recorded,setRecorded]=useState<PickedMedia|null>(null);
  const recorder=useAudioRecorder(RecordingPresets.HIGH_QUALITY),state=useAudioRecorderState(recorder);
  const stopping=useRef<Promise<void>|null>(null),mounted=useRef(true),discard=useRef(false);

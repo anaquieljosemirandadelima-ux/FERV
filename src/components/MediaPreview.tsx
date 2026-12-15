@@ -6,12 +6,14 @@ import {useVideoPlayer,VideoView} from 'expo-video';
 import {makeTempMedia,removeTemporaryMedia} from '@/lib/tempMedia';
 import {GhostButton,PrimaryButton,Notice,Screen} from './ui';
 import {exportMedia} from '@/lib/mediaPicker';
-import {T,C} from '@/theme';
+import { useTheme } from '@/theme';
 // once: foto de visualização única (sem salvar/exportar; os bytes são zerados ao fechar).
 export type PreviewData={data:Uint8Array;name:string;mime:string;once?:boolean};
-function Audio({uri}:{uri:string}){const player=useAudioPlayer(uri),state=useAudioPlayerStatus(player);return <View style={{gap:12}}><Text style={T.body}>Áudio · {Math.floor(state.currentTime)} / {Math.floor(state.duration)} s</Text><PrimaryButton title={state.playing?'Pausar':'Reproduzir'} onPress={()=>state.playing?player.pause():player.play()}/><GhostButton title="Voltar ao início" onPress={()=>void player.seekTo(0)}/></View>;}
+function Audio({uri}:{uri:string}){
+  const { T } = useTheme();const player=useAudioPlayer(uri),state=useAudioPlayerStatus(player);return <View style={{gap:12}}><Text style={T.body}>Áudio · {Math.floor(state.currentTime)} / {Math.floor(state.duration)} s</Text><PrimaryButton title={state.playing?'Pausar':'Reproduzir'} onPress={()=>state.playing?player.pause():player.play()}/><GhostButton title="Voltar ao início" onPress={()=>void player.seekTo(0)}/></View>;}
 function Video({uri}:{uri:string}){const player=useVideoPlayer(uri);return <VideoView player={player} style={{width:'100%',height:300,backgroundColor:'#000'}} nativeControls contentFit="contain"/>;}
 export function MediaPreview({value,onClose}:{value:PreviewData|null;onClose:()=>void}){
+  const { C, T } = useTheme();
  const [uri,setUri]=useState<string|null>(null),[error,setError]=useState('');
  useEffect(()=>{
   setUri(null);setError('');if(!value)return;
