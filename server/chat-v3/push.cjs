@@ -3,6 +3,7 @@ const {createHash}=require('node:crypto');
 const sha=x=>createHash('sha256').update(x).digest('hex');
 const validToken=t=>typeof t==='string'&&t.length>=20&&t.length<=4096&&/^[A-Za-z0-9_:.\-]+$/.test(t);
 const MAX_INSTALLATIONS=8,TTL=30*86400000;
+const SOCIAL_PER_HOUR=20,SOCIAL_PAIR_COOLDOWN=12*3600000,MAX_RECENT=200;
 function pushService({auth,db,messaging,now=Date.now}){
  async function register(token,p){
   const claims=await auth.verifyIdToken(token,true),uid=claims.uid;
@@ -22,22 +23,34 @@ function pushService({auth,db,messaging,now=Date.now}){
    if(p.enabled)tx.set(ref,{uid,token:p.token,expiresAt:now()+TTL});else tx.delete(ref);
   });return {enabled:p.enabled};
  }
+ // Curtidas e solicitações: o servidor só avisa depois de conferir no Firestore que o evento existe,
+ // foi feito pelo chamador autenticado e é recente. Limites: no máximo SOCIAL_PER_HOUR avisos por pessoa
+ // por hora e um aviso por par (quem fez, para quem, tipo) a cada SOCIAL_PAIR_COOLDOWN (curtir/descurtir em
+ // sequência não gera vários avisos). O evento continua visível na tela Notificações pelo próprio registro.
  async function social(token,p){
   const {uid}=await auth.verifyIdToken(token,true);
-  if(!p||!['like','request','accepted'].includes(p.kind)||typeof p.id!=='string'||! /^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}$/.test(p.id))throw Error('Invalid social event');
-  const source=db.doc((p.kind==='like'?'likes':'requests')+'/'+p.id);
-  const jobId=await db.runTransaction(async tx=>{
+  if(!p||typeof p!=='object'||Object.keys(p).sort().join(',')!=='id,kind'||!['like','request','accepted'].includes(p.kind)||typeof p.id!=='string'||! /^[A-Za-z0-9_-]{1,128}:[A-Za-z0-9_-]{1,128}$/.test(p.id))throw Error('Invalid social event');
+  const source=db.doc((p.kind==='like'?'likes':'requests')+'/'+p.id),limits=db.doc('chatV3SocialLimits/'+uid);
+  const result=await db.runTransaction(async tx=>{
    const s=await tx.get(source),d=s.data();if(!d)throw Error('Event unavailable');
    const accepted=p.kind==='accepted',actor=accepted?d.to:d.from,target=accepted?d.from:d.to;
-   if(actor!==uid||(p.kind==='request'&&d.status!=='pending')||(accepted&&d.status!=='accepted'))throw Error('Event unavailable');
+   if(actor!==uid||typeof target!=='string'||target===actor||p.id!==d.from+':'+d.to||(p.kind==='request'&&d.status!=='pending')||(accepted&&d.status!=='accepted'))throw Error('Event unavailable');
    const createdAt=(accepted?d.updatedAt:d.createdAt)?.toMillis?.();if(!Number.isSafeInteger(createdAt)||createdAt>now()+30000||createdAt<now()-86400000)throw Error('Invalid or expired event time');
    const eventKey=p.kind+':'+p.id+':'+createdAt,jobId=sha(eventKey);
    const a=await tx.get(db.doc('users/'+actor+'/blocks/'+target)),b=await tx.get(db.doc('users/'+target+'/blocks/'+actor)),j=db.doc('chatV3PushJobs/'+jobId),old=await tx.get(j);
    const ar=await tx.get(db.doc('accountRestrictions/'+actor)),br=await tx.get(db.doc('accountRestrictions/'+target));
-   if(a.exists||b.exists||ar.exists||br.exists)return null;if(old.exists)return jobId;
-   tx.create(j,{target,actor,requestId:accepted?p.id:null,kind:p.kind,status:'pending',createdAt:now(),attempts:0});
-   tx.create(db.doc('users/'+target+'/activity/'+eventKey),{actor,kind:p.kind,requestId:accepted?p.id:null,createdAt});return jobId;
-  });if(jobId)await dispatch(jobId);return {ok:true};
+   const lim=await tx.get(limits),l=lim.data()??{},time=now();
+   if(a.exists||b.exists||ar.exists||br.exists)return {};if(old.exists)return {jobId};
+   const windowStart=Math.floor(time/3600000)*3600000,count=l.windowStart===windowStart&&Number.isSafeInteger(l.count)?l.count:0;
+   if(count>=SOCIAL_PER_HOUR)return {rateLimited:true};
+   const pair=sha(p.kind+':'+target),recent=Object.fromEntries(Object.entries(l.recent??{}).filter(([,at])=>Number.isSafeInteger(at)&&at>time-SOCIAL_PAIR_COOLDOWN).sort((x,y)=>y[1]-x[1]).slice(0,MAX_RECENT));
+   if(recent[pair])return {};
+   recent[pair]=time;tx.set(limits,{windowStart,count:count+1,recent});
+   tx.create(j,{target,actor,requestId:accepted?p.id:null,kind:p.kind,status:'pending',createdAt:time,attempts:0});
+   tx.create(db.doc('users/'+target+'/activity/'+eventKey),{actor,kind:p.kind,requestId:accepted?p.id:null,createdAt});return {jobId};
+  });
+  if(result.rateLimited)return {ok:false,rateLimited:true};
+  if(result.jobId)await dispatch(result.jobId);return {ok:true};
  }
  async function dispatch(id){
   if(!messaging)return;
@@ -74,4 +87,4 @@ function pushService({auth,db,messaging,now=Date.now}){
  async function drain(){if(!messaging)return;const jobs=await db.collection('chatV3PushJobs').where('status','in',['pending','sending']).limit(20).get();for(const j of jobs.docs)await dispatch(j.id).catch(()=>{});}
  return {register,social,dispatch,drain};
 }
-module.exports={pushService,sha};
+module.exports={pushService,sha,SOCIAL_PER_HOUR,SOCIAL_PAIR_COOLDOWN};

@@ -24,6 +24,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci
+      - name: Lint (ESLint, eslint-config-expo)
+        run: npm run lint
       - run: npm test -- --runInBand
       - run: npm run typecheck
       - name: Install rule test dependencies

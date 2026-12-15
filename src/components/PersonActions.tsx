@@ -3,9 +3,10 @@ import {Text,View} from 'react-native';
 import {Chip,GhostButton,PrimaryButton} from './ui';
 import {REPORT_REASONS,reportProfile,setPrivateItem,type ReportReason} from '@/lib/social';
 import {friendlyError} from '@/lib/errors';
-import {C,T} from '@/theme';
+import { useTheme } from '@/theme';
 
 export function PersonActions({uid,other,favorite,onBlocked}:{uid:string;other:string;favorite:boolean;onBlocked:()=>void}){
+  const { C, T } = useTheme();
  const [mode,setMode]=useState<'none'|'block'|'report'>('none'),[reason,setReason]=useState<ReportReason|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
  const lock=useRef(false);
  async function act(fn:()=>Promise<void>,ok:string){if(lock.current)return;lock.current=true;setBusy(true);setError('');setMessage('');try{await fn();setMode('none');setReason(null);setMessage(ok);}catch(e){setError(friendlyError(e));}finally{lock.current=false;setBusy(false);}}

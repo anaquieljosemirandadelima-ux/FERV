@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp, type FirebaseOptions } from 'firebase/app';
-import { getAuth, initializeAuth, type Auth } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { connectAuthEmulator, getAuth, initializeAuth, signInWithEmailAndPassword, type Auth } from 'firebase/auth';
+import { connectFirestoreEmulator, getFirestore, type Firestore } from 'firebase/firestore';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -14,6 +14,10 @@ const config: FirebaseOptions = {
   messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
 };
+
+// Só em desenvolvimento e só com a variável ligada: usa os emuladores locais do Firebase para a conferência visual (QA).
+// Nunca vale no APK de release (__DEV__ é falso).
+export const emulatorMode = __DEV__ && process.env.EXPO_PUBLIC_FERV_EMULATORS === '1';
 
 export const firebaseConfigured = Boolean(config.apiKey && config.projectId && config.appId);
 
@@ -30,6 +34,11 @@ export function auth(): Auth {
   const a = app();
   if (Platform.OS === 'web') {
     _auth = getAuth(a);
+    if (emulatorMode) {
+      connectAuthEmulator(_auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+      const a2 = _auth;
+      (globalThis as { __fervQA?: unknown }).__fervQA = { signIn: (email: string) => signInWithEmailAndPassword(a2, email, 'qa-ferv-123') };
+    }
   } else {
     // getReactNativePersistence só existe no bundle React Native do firebase/auth.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -42,5 +51,6 @@ export function auth(): Auth {
 export function db(): Firestore {
   if (_db) return _db;
   _db = getFirestore(app());
+  if (emulatorMode) connectFirestoreEmulator(_db, '127.0.0.1', 8080);
   return _db;
 }

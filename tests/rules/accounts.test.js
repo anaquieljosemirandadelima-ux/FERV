@@ -60,6 +60,8 @@ test('descoberta: somente titular publica área aproximada sem coordenadas',asyn
  const ref=doc(a,'discoveries','ana');
  await assertSucceeds(setDoc(ref,{geohash:'7pk3x',updatedAt:serverTimestamp()}));
  await assertFails(setDoc(ref,{geohash:'7pk3x',lat:-3.7,updatedAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(ref,{geohash:'7pk3xbcde',updatedAt:serverTimestamp()}));
+ await assertFails(setDoc(ref,{geohash:'7pk3xb',updatedAt:serverTimestamp()}));
  await assertFails(setDoc(doc(b,'discoveries','ana'),{geohash:'7pk3x',updatedAt:serverTimestamp()}));
  await assertFails(getDocs(query(collection(env.unauthenticatedContext().firestore(),'discoveries'),limit(10))));
  await assertFails(getDocs(collection(b,'discoveries')));
@@ -315,6 +317,9 @@ test('presença opt-in só pode ser escrita pelo dono e lida por contato aceito 
  const presence=db=>doc(db,'presence','ana');
  await assertFails(setDoc(presence(b),{visible:true,activeAt:serverTimestamp()}));
  await assertSucceeds(setDoc(presence(a),{visible:true,activeAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(presence(a),{visible:true,online:false,activeAt:serverTimestamp()}));
+ await assertFails(setDoc(presence(a),{visible:true,online:'sim',activeAt:serverTimestamp()}));
+ await assertSucceeds(setDoc(presence(a),{visible:true,online:true,activeAt:serverTimestamp()}));
  await assertFails(getDoc(presence(b)));await assertFails(getDoc(presence(c)));
  await assertSucceeds(setDoc(doc(a,'requests','ana:bia'),{from:'ana',to:'bia',status:'pending',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
  await assertSucceeds(updateDoc(doc(b,'requests','ana:bia'),{status:'accepted',updatedAt:serverTimestamp()}));

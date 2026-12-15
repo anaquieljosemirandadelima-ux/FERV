@@ -6,8 +6,9 @@ import {useAuth} from '@/context/AuthProvider';
 import {BackHeader,Field,GhostButton,Notice,PrimaryButton,Screen} from '@/components/ui';
 import {exportRecovery,restoreRecovery} from '@/lib/chatKeys';
 import {friendlyError} from '@/lib/errors';
-import {C,T} from '@/theme';
+import { useTheme } from '@/theme';
 export default function SegurancaConversas(){
+  const { C, T } = useTheme();
  const uid=useAuth().user?.uid??'',router=useRouter();
  const [code,setCode]=useState(''),[input,setInput]=useState(''),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const epoch=useRef(0),lock=useRef(false);

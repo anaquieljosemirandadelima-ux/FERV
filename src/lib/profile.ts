@@ -1,4 +1,4 @@
-import { doc, getDoc, serverTimestamp, setDoc, Timestamp, runTransaction } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, Timestamp, runTransaction, updateDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import { ageOn } from './age';
 
@@ -7,6 +7,16 @@ export const BODY_TYPES = ['Magro', 'Atlético', 'Normal', 'Parrudo', 'Forte'] a
 export const STYLES = ['Discreto', 'Ativo', 'Passivo', 'Versátil', 'Ursos', 'Barbados'] as const;
 export const LOOKING_FOR = ['Amizade', 'Encontro', 'Relacionamento'] as const;
 export const INTERESTS = ['#academia', '#praia', '#role', '#musica', '#viagem', '#games', '#cinema', '#cafe', '#balada', '#natureza'] as const;
+
+// Campos opcionais do protótipo (Editar perfil > Identidade / Orientação). Mesmas listas das regras do Firestore.
+export const GENDERS = ['Homem cis', 'Homem trans', 'Não binário', 'Outro'] as const;
+export const ORIENTATIONS = ['Gay', 'Bissexual', 'Pansexual', 'Queer', 'Outro'] as const;
+export const PHOTO_SLOTS = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6'] as const;
+export type PhotoSlot = typeof PHOTO_SLOTS[number];
+/** "Disponível agora" dura 1 h (as regras aceitam até 2 h). */
+export const AVAILABLE_MS = 60 * 60 * 1000;
+/** "Novos" no Perto: perfis criados nos últimos 7 dias. */
+export const NEW_PROFILE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export const LIMITS = { name: 30, bio: 300, minHeight: 120, maxHeight: 230, minWeight: 35, maxWeight: 250, maxInterests: 6 } as const;
 
@@ -23,6 +33,16 @@ export type PublicProfile = {
   lookingFor: string[];
   interests: string[];
   visible: boolean;
+  /** Posições da galeria em ordem (a 1ª é a principal se não houver foto do Google). */
+  photos?: PhotoSlot[];
+  /** Miniatura JPEG (data URI) da 1ª foto da galeria, usada nos cards. */
+  photoThumb?: string | null;
+  gender?: string | null;
+  orientation?: string | null;
+  availableUntil?: Timestamp | null;
+  joinedAt?: Timestamp;
+  /** Selo gravado só por moderador (regra do Firestore). */
+  verified?: boolean;
 };
 
 /** Dados privados: só a própria pessoa lê. */
@@ -34,7 +54,13 @@ export type PrivateUser = {
   createdAt: unknown;
 };
 
-export type ProfileEdit = Pick<PublicProfile, 'displayName' | 'bio' | 'heightCm' | 'weightKg' | 'bodyType' | 'styles' | 'lookingFor' | 'interests'>;
+export type ProfileEdit = Pick<PublicProfile, 'displayName' | 'bio' | 'heightCm' | 'weightKg' | 'bodyType' | 'styles' | 'lookingFor' | 'interests'> & { gender?: string | null; orientation?: string | null };
+
+const millis = (t: unknown) => (t as { toMillis?: () => number } | null | undefined)?.toMillis?.() ?? 0;
+export const isAvailable = (p: Pick<PublicProfile, 'availableUntil'>, now = Date.now()) => millis(p.availableUntil) > now;
+export const isNewProfile = (p: Pick<PublicProfile, 'joinedAt'>, now = Date.now()) => { const t = millis(p.joinedAt); return t > 0 && now - t <= NEW_PROFILE_MS; };
+/** Foto do card: a do Google, senão a miniatura da galeria. */
+export const cardPhoto = (p: Pick<PublicProfile, 'photoURL' | 'photoThumb'>) => p.photoURL ?? p.photoThumb ?? null;
 
 export function validateProfile(p: ProfileEdit): string | null {
   const name = p.displayName.trim();
@@ -48,6 +74,8 @@ export function validateProfile(p: ProfileEdit): string | null {
   if (p.lookingFor.some((s) => !(LOOKING_FOR as readonly string[]).includes(s))) return 'Opção de "procura" inválida.';
   if (p.interests.length > LIMITS.maxInterests) return `Escolha até ${LIMITS.maxInterests} interesses.`;
   if (p.interests.some((s) => !(INTERESTS as readonly string[]).includes(s))) return 'Interesse inválido.';
+  if (p.gender != null && !(GENDERS as readonly string[]).includes(p.gender)) return 'Identidade inválida.';
+  if (p.orientation != null && !(ORIENTATIONS as readonly string[]).includes(p.orientation)) return 'Orientação inválida.';
   return null;
 }
 
@@ -96,7 +124,7 @@ export async function createAccount(input: SignupInput) {
       throw new Error('Cadastro anterior incompleto. Procure o suporte.');
     }
     tx.set(accountRef,{email:input.email,birthDate:Timestamp.fromDate(input.birthDate),adultSelfDeclared:true,termsAcceptedAt:serverTimestamp(),createdAt:serverTimestamp()});
-    tx.set(profileRef,{...profile,updatedAt:serverTimestamp()});
+    tx.set(profileRef,{...profile,joinedAt:serverTimestamp(),updatedAt:serverTimestamp()});
     return profile;
   });
 }
@@ -104,5 +132,12 @@ export async function createAccount(input: SignupInput) {
 export async function saveProfile(uid: string, edit: ProfileEdit) {
   const err = validateProfile(edit);
   if (err) throw new Error(err);
-  await setDoc(doc(db(), 'profiles', uid), { ...edit, displayName: edit.displayName.trim(), updatedAt: serverTimestamp() }, { merge: true });
+  await setDoc(doc(db(), 'profiles', uid), { ...edit, gender: edit.gender ?? null, orientation: edit.orientation ?? null, displayName: edit.displayName.trim(), updatedAt: serverTimestamp() }, { merge: true });
+}
+
+/** Liga/desliga "Disponível agora" por 1 h (hora do servidor, para não depender do relógio do celular). */
+export async function setAvailable(uid: string, on: boolean, now: number) {
+  const availableUntil = on ? Timestamp.fromMillis(now + AVAILABLE_MS) : null;
+  await updateDoc(doc(db(), 'profiles', uid), { availableUntil, updatedAt: serverTimestamp() });
+  return availableUntil;
 }

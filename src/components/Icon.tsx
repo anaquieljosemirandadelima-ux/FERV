@@ -1,5 +1,5 @@
 import Svg, { Path } from 'react-native-svg';
-import { C } from '@/theme';
+import { useTheme } from '@/theme';
 
 // Ícones de traço do protótipo (mesma família, espessura e proporção).
 export const ICONS = {
@@ -54,13 +54,23 @@ export const ICONS = {
   video: "M3 7h12v10H3zM15 10.5l6-3.5v10l-6-3.5",
   weight: "M5 8h14l1 12H4zM9 8a3 3 0 0 1 6 0M12 12v3",
   x: "M6 6l12 12M18 6L6 18",
+  reply: "M10 8V4l-7 7 7 7v-4c5 0 8.5 1.6 11 5.5-1-5.5-4-10.5-11-11.5z",
+  send: "M4 12l16-8-6 16-2.5-6.5zM11.5 13.5L20 4",
+  mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3",
+  flame: "M12 21c-3.9 0-7-2.8-7-6.6 0-3 1.8-5 3.5-6.4.2 1.8 1 3 2 3.5C10.5 8 12 5 14 3c.3 2.6 1.4 4 2.7 5.6C18 10 19 12 19 14.4c0 3.8-3.1 6.6-7 6.6zM12 21c-1.7 0-3-1.2-3-2.9 0-1.5 1-2.6 2.3-3.6.2 1 .8 1.6 1.5 1.8.4-.8.6-1.6.5-2.4 1.1 1 1.7 2.3 1.7 3.7 0 1.9-1.3 3.4-3 3.4z",
+  file: "M6 3h8l4 4v14H6zM14 3v4h4",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2",
+  key: "M15 9a4 4 0 1 0-3.9 4.9L9 16H7v2H5v2H3v-3l6.1-6.1A4 4 0 0 0 15 9zM16 8h.01",
+  devices: "M4 5h12v9H4zM2 17h16M18 9h4v10h-4z",
 } as const;
 
 export type IconName = keyof typeof ICONS;
 
 type Props = { name: IconName; size?: number; color?: string; stroke?: number };
 
-export function Icon({ name, size = 24, color = C.ink, stroke = 2 }: Props) {
+export function Icon({ name, size = 24, color: colorProp, stroke = 2 }: Props) {
+  const { C } = useTheme();
+  const color = colorProp ?? C.ink;
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d={ICONS[name]} stroke={color} strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" />

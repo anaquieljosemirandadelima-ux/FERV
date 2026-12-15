@@ -1,8 +1,8 @@
-import { Stack, usePathname } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider as NavigationThemeProvider, router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {doc,onSnapshot} from 'firebase/firestore';
-import {db} from '@/lib/firebase';
+import {db,emulatorMode} from '@/lib/firebase';
 import {useReducedMotion} from '@/lib/useReducedMotion';
 import {PrivacyShield} from '@/components/PrivacyShield';
 import {type Restriction} from '@/lib/moderation';
@@ -13,19 +13,23 @@ import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { ensureIdentity } from '@/lib/chatKeys';
 import { signOut } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, LogBox, Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
+import {OfflineGate,PinGate} from '@/components/AppGates';
 import {CallInviteProvider} from '@/context/CallInviteProvider';
 import {NotificationProvider} from '@/context/NotificationProvider';
 import { AuthProvider, useAuth } from '@/context/AuthProvider';
 import { LogoTile } from '@/components/Logo';
 import { Field, GhostButton, Notice, PrimaryButton } from '@/components/ui';
-import { C, T } from '@/theme';
+import { ThemeProvider, useTheme } from '@/theme';
+// Conferência visual local: sem avisos de desenvolvimento por cima das telas.
+if (emulatorMode) { LogBox.ignoreAllLogs(true); (globalThis as { __fervQAgo?: unknown }).__fervQAgo = (path: string) => router.push(path as never); }
 
 export const unstable_settings = { anchor: 'index' };
 
 function Gate() {
+  const { C, T } = useTheme();
   const { status, error, reload, user } = useAuth();
   const [exitError,setExitError]=useState<string|null>(null);
   const [localReady,setLocalReady]=useState(false),[localError,setLocalError]=useState(false),[localRetry,setLocalRetry]=useState(0);
@@ -51,7 +55,8 @@ function Gate() {
   useEffect(()=>{setConfirmedRequest(null);if(!chatV3Enabled||!uid||status!=='ready'||!restriction)return;let live=true;const stop=onSnapshot(doc(db(),'privacyRequests',uid),{includeMetadataChanges:true},s=>{if(live&&!s.metadata.fromCache){const v=s.data();setConfirmedRequest({uid,confirmed:v?.uid===uid&&v?.confirmed===true&&['pending','processing','completed'].includes(v.state)});}},()=>{if(live)setConfirmedRequest(null);});return()=>{live=false;stop();};},[uid,status,restriction?.kind]);
   const deletionConfirmed=confirmedRequest?.uid===uid&&confirmedRequest?.confirmed===true;
   const sensitive=path.startsWith('/chat/')||path.startsWith('/album/')||path==='/seguranca-conversas'||path==='/privacidade'||path==='/moderacao';
-  const devPreview = __DEV__ && path.startsWith('/dev');
+  // Galerias /dev: só em desenvolvimento ou na cópia x86_64 de teste do emulador (nunca no APK distribuído).
+  const devPreview = (__DEV__ || process.env.EXPO_PUBLIC_FERV_QA === '1') && path.startsWith('/dev');
 
   if(!localReady){return <Center><LogoTile size={80}/>{localError?<><Notice>Não foi possível concluir a limpeza local confirmada. Feche outras abas ou telas do FERV e tente novamente. Nenhum histórico de outras contas será apagado.</Notice><GhostButton title="Repetir limpeza" onPress={()=>setLocalRetry(v=>v+1)}/></>:<ActivityIndicator color={C.ink}/>}</Center>;}
   if (status === 'unconfigured' && !devPreview) {
@@ -97,28 +102,49 @@ function Gate() {
         <Stack.Screen name="seguranca-conversas" />
         <Stack.Screen name="moderacao" />
         <Stack.Screen name="privacidade" />
+        <Stack.Screen name="permissoes" options={{ animation: reduced ? 'none' : 'fade', gestureEnabled: false }} />
+        <Stack.Screen name="pessoa/[uid]" />
+        <Stack.Screen name="solicitacoes" />
+        <Stack.Screen name="configuracoes" />
+        <Stack.Screen name="verificar-perfil" />
+        <Stack.Screen name="quem-viu" />
+        <Stack.Screen name="status/[uid]" options={{ animation: reduced ? 'none' : 'fade' }} />
       </Stack.Protected>
-      <Stack.Protected guard={__DEV__}>
+      <Stack.Protected guard={__DEV__ || process.env.EXPO_PUBLIC_FERV_QA === '1'}>
         <Stack.Screen name="dev/anexos" />
         <Stack.Screen name="dev/abas" />
+        <Stack.Screen name="dev/bolhas" />
       </Stack.Protected>
-    </Stack><PrivacyShield enabled={status==='ready'&&sensitive}/></CallInviteProvider></NotificationProvider>
+    </Stack><PrivacyShield enabled={status==='ready'&&sensitive}/><PinGate enabled={status==='ready'}/><OfflineGate enabled={status==='ready'}/></CallInviteProvider></NotificationProvider>
   );
 }
 
 function Center({ children }: { children: React.ReactNode }) {
+  const { C } = useTheme();
   return <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 8, backgroundColor: C.bg }}>{children}</View>;
 }
 
 export default function Root() {
+  return <ThemeProvider><Themed /></ThemeProvider>;
+}
+
+function Themed() {
+  const { C, dark } = useTheme();
   const [loaded, fontError] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold });
+  // Fundo da navegação (atrás das telas nas transições) acompanha o tema.
+  const nav = useMemo(() => {
+    if (!dark) return DefaultTheme;
+    return { ...DarkTheme, colors: { ...DarkTheme.colors, background: C.bg, card: C.bg, text: C.ink, border: C.border } };
+  }, [dark, C]);
   if (!loaded && !fontError) return <Center><ActivityIndicator color={C.ink} /></Center>;
   return (
     <SafeAreaProvider>
-      <AuthProvider>
-        <StatusBar style="dark" />
-        <Gate />
-      </AuthProvider>
+      <NavigationThemeProvider value={nav}>
+        <AuthProvider>
+          <StatusBar style={dark ? 'light' : 'dark'} />
+          <Gate />
+        </AuthProvider>
+      </NavigationThemeProvider>
     </SafeAreaProvider>
   );
 }

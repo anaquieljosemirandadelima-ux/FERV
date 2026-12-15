@@ -37,7 +37,7 @@ function validDevice(id){check(typeof id==='string'&&DEVICE.test(id),'Invalid de
 function validUid(uid){check(typeof uid==='string'&&ID.test(uid),'Invalid account ID');}
 function validate(operation,payload){
  switch(operation){
-  case 'first':case 'link':case 'resolveDevice':case 'requestLink':case 'approveLink':
+  case 'first':case 'link':case 'resolveDevice':case 'requestLink':case 'approveLink':case 'replace':
    exact(payload,['signingPublicKey']);publicKey(payload.signingPublicKey);break;
   case 'listLinks':
    exact(payload,[]);break;
@@ -73,8 +73,8 @@ function authority({auth,store,now=Date.now}){
  }
  async function issue(token,operation,actor,payload){
   const claims=await user(token);validate(operation,payload);
-  const time=now();if(['first','link','revoke','requestLink','approveLink'].includes(operation))recent(claims,time);
-  if(['first','resolveDevice','requestLink'].includes(operation))check(actor===null,'Device bootstrap must not have an actor');
+  const time=now();if(['first','link','revoke','requestLink','approveLink','replace'].includes(operation))recent(claims,time);
+  if(['first','resolveDevice','requestLink','replace'].includes(operation))check(actor===null,'Device bootstrap must not have an actor');
   else validDevice(actor);
   const id=randomBytes(32).toString('hex'),challenge={id,uid:claims.uid,actor,operation,payloadHash:digest(payload),expiresAt:time+CHALLENGE_MS};
   await store.atomic(async tx=>{
@@ -83,24 +83,46 @@ function authority({auth,store,now=Date.now}){
    const live=(old?.challenges??[]).filter(c=>c.expiresAt>=time);
    const windowStart=Math.floor(time/60000)*60000,count=old?.windowStart===windowStart?(old.count??0):0;
    check(count<120&&live.length<32,'Too many outstanding challenges');
-   tx.set(path,{challenges:[...live,challenge],windowStart,count:count+1});
+   tx.set(path,{...(old??{}),challenges:[...live,challenge],windowStart,count:count+1});
   });
   return challenge;
  }
  async function execute(token,challengeId,payload,signature,newSignature){
-  const claims=await user(token),uid=claims.uid;
   check(typeof challengeId==='string'&&/^[0-9a-f]{64}$/.test(challengeId),'Invalid challenge');
+  return run(token,payload,signature,newSignature,(bucket,uid,time)=>{
+   const ch=bucket?.challenges?.find(c=>c.id===challengeId);
+   check(ch&&ch.uid===uid&&ch.expiresAt>=time,'Expired, unknown or consumed challenge');
+   return {ch,next:{...bucket,challenges:bucket.challenges.filter(c=>c.id!==challengeId&&c.expiresAt>=time)}};
+  });
+ }
+ // Uma ida só: o aparelho monta e assina o desafio (id aleatório, validade curta). O servidor confere a
+ // assinatura igual ao fluxo de duas etapas e guarda o id usado até expirar, então não dá para repetir.
+ async function direct(token,challenge,payload,signature,newSignature){
+  const c=challenge??{};
+  check(typeof c.id==='string'&&/^[0-9a-f]{64}$/.test(c.id)&&typeof c.operation==='string'&&Number.isSafeInteger(c.expiresAt)&&typeof c.payloadHash==='string','Invalid challenge');
+  return run(token,payload,signature,newSignature,(bucket,uid,time)=>{
+   check(c.uid===uid&&c.expiresAt>=time&&c.expiresAt<=time+CHALLENGE_MS,'Challenge time out of range');
+   if(['first','resolveDevice','requestLink','replace'].includes(c.operation))check(c.actor===null,'Device bootstrap must not have an actor');else validDevice(c.actor);
+   const used=(bucket?.used??[]).filter(u=>u.expiresAt>=time);
+   check(!used.some(u=>u.id===c.id),'Challenge already used');
+   const windowStart=Math.floor(time/60000)*60000,count=bucket?.windowStart===windowStart?(bucket.count??0):0;
+   check(count<240&&used.length<480,'Too many requests');
+   const ch={id:c.id,uid,actor:c.actor,operation:c.operation,payloadHash:c.payloadHash,expiresAt:c.expiresAt};
+   return {ch,next:{...(bucket??{}),challenges:(bucket?.challenges??[]).filter(x=>x.expiresAt>=time),used:[...used,{id:c.id,expiresAt:c.expiresAt}],windowStart,count:count+1}};
+  });
+ }
+ async function run(token,payload,signature,newSignature,take){
+  const claims=await user(token),uid=claims.uid;
   // IDs são gerados exclusivamente no servidor. Valor estável durante retries da transação.
   const allocated=randomBytes(16).toString('hex');
   return store.atomic(async tx=>{
-   const time=now(),bucket=await tx.get(challengePath(uid)),ch=bucket?.challenges?.find(c=>c.id===challengeId);
-   check(ch&&ch.uid===uid&&ch.expiresAt>=time,'Expired, unknown or consumed challenge');
+   const time=now(),bucket=await tx.get(challengePath(uid)),{ch,next}=take(bucket,uid,time);
    validate(ch.operation,payload);check(ch.payloadHash===digest(payload),'Challenge payload changed');
    const accountState=await tx.get(account(uid));
    const registered=await tx.get('users/'+uid);check(registered,'Account not registered');check(!await tx.get('accountRestrictions/'+uid),'Account restricted');
-   if(['first','link','revoke','requestLink','approveLink'].includes(ch.operation))recent(claims,time);
+   if(['first','link','revoke','requestLink','approveLink','replace'].includes(ch.operation))recent(claims,time);
    let actor=null;
-   if(['first','resolveDevice','requestLink'].includes(ch.operation)){
+   if(['first','resolveDevice','requestLink','replace'].includes(ch.operation)){
     check(ch.actor===null,'Invalid bootstrap actor');
     if(ch.operation==='first')check(!accountState,'Account already provisioned');
     verifyProof(ch,payload.signingPublicKey,signature);
@@ -120,6 +142,18 @@ function authority({auth,store,now=Date.now}){
     check(pending.length<8,'Too many pending links');
     tx.set(account(uid),{...accountState,pendingLinks:[...pending,{signingPublicKey:payload.signingPublicKey,expiresAt:time+600000}]});
     result={pending:true};
+   }else if(ch.operation==='replace'){
+    // Igual ao WhatsApp: entrar com o Google num celular novo desativa os aparelhos anteriores (exige login recente).
+    check(accountState,'Account not provisioned');
+    const signingPath=account(uid)+'/signingKeys/'+payload.signingPublicKey;
+    check(!(await tx.get(signingPath)),'Device signing key already registered');
+    const olds=[];for(const id of accountState.devices??[]){const d=await tx.get(device(uid,id));if(d&&d.active===true)olds.push([id,d]);}
+    for(const [id,d] of olds)tx.set(device(uid,id),{signingPublicKey:d.signingPublicKey,active:false,version:d.version,createdAt:d.createdAt,revokedAt:time});
+    tx.create(signingPath,{deviceId:allocated});
+    tx.create(device(uid,allocated),{signingPublicKey:payload.signingPublicKey,active:true,version:0,createdAt:time});
+    tx.set(account(uid),{activeCount:1,revision:(accountState.revision??0)+1,devices:[allocated],pendingLinks:[]});
+    tx.set('chatV3Wake/'+uid,{updatedAt:time,revision:ch.id});
+    result={deviceId:allocated,replaced:olds.length};
    }else if(ch.operation==='listLinks'){
     result={links:(accountState.pendingLinks??[]).filter(x=>x.expiresAt>time)};
    }else if(ch.operation==='first'||ch.operation==='link'||ch.operation==='approveLink'){
@@ -171,11 +205,11 @@ function authority({auth,store,now=Date.now}){
    else if(ch.operation.startsWith('p2p'))result=await p2p.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
    else if(ch.operation.startsWith('media'))result=await media.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
    else result=await relay.execute({tx,uid,actorId:ch.actor,actor,operation:ch.operation,payload,time});
-   tx.set(challengePath(uid),{...bucket,challenges:bucket.challenges.filter(c=>c.id!==challengeId&&c.expiresAt>=time)});
+   tx.set(challengePath(uid),next);
    return result;
   });
  }
- return {issue,execute};
+ return {issue,execute,direct};
 }
 // Produção: passar instância de Firestore Admin; não disponibilizar esse adaptador ao cliente.
 function adminStore(db){
@@ -186,4 +220,4 @@ function adminStore(db){
   delete:path=>tx.delete(db.doc(path)),
  }))};
 }
-module.exports={authority,adminStore,proofText};
+module.exports={authority,adminStore,proofText,digest};

@@ -49,7 +49,7 @@ const put=(p,d)=>db.doc(p).set(d);
  await Promise.all([
  put('discoveries/expired',{geohash:'7pk3x',updatedAt:new Date(now-86400001)}),
  put('discoveries/live',{geohash:'7pk3x',updatedAt:new Date(now)}),
- put('presence/expired',{visible:true,activeAt:new Date(now-300001)}),
+ put('presence/expired',{visible:true,activeAt:new Date(now-30*86400000-1)}),
  put('presence/live',{visible:true,activeAt:new Date(now)}),
  put('chatV3PushJobs/oldsent',{status:'sent',createdAt:now-PUSH_JOB_AGE-1,actor:'x',target:'y'}),
  put('chatV3PushJobs/oldpending',{status:'pending',createdAt:now-PUSH_JOB_AGE-1,actor:'x',target:'y'}),

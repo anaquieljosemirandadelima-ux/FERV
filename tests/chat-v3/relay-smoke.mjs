@@ -31,7 +31,7 @@ async function bundle(party){
 
 import {createPrivateKey,sign,randomBytes} from 'node:crypto';
 import authorityModule from './authority.cjs';
-const {authority,proofText}=authorityModule;
+const {authority,proofText,digest}=authorityModule;
 // Deterministic serialized transaction adapter. Production uses Admin Firestore.
 let data=new Map([['users/ferv-test-alice',{}],['users/ferv-test-bob',{}],['requests/ferv-test-alice:ferv-test-bob',{from:'ferv-test-alice',to:'ferv-test-bob',status:'accepted'}]]);
 let tail=Promise.resolve();
@@ -46,7 +46,13 @@ async function enroll(p,userId){
   return service.execute(userId,challenge.id,payload,sign(null,proofText(challenge),key).toString('hex'));
  };
  const {deviceId}=await call('first',null,{signingPublicKey:publicHex});
- return {deviceId,call:(operation,payload)=>call(operation,deviceId,payload)};
+ // Uma ida: desafio montado e assinado pelo aparelho.
+ const direct=async(operation,payload,patch={})=>{
+  const challenge={id:randomBytes(32).toString('hex'),uid:userId,actor:deviceId,operation,payloadHash:digest(payload),expiresAt:Date.now()+60000,...patch};
+  const signature=sign(null,proofText(challenge),key).toString('hex');
+  return {challenge,signature,run:()=>service.direct(userId,challenge,payload,signature)};
+ };
+ return {deviceId,direct,call:(operation,payload)=>call(operation,deviceId,payload)};
 }
 const parties=[];
 try{
@@ -57,6 +63,12 @@ try{
  await b.call('publishBundle',{version:1,bundles:[await bundle(bob)]});
  const requestId='ferv-test-alice:ferv-test-bob',target={targetUid:'ferv-test-bob',targetDevice:b.deviceId,requestId};
  assert.equal((await a.call('listOwnDevices',{})).devices[0].deviceId,a.deviceId);
+ {const d=await a.direct('listOwnDevices',{});assert.equal((await d.run()).devices[0].deviceId,a.deviceId);
+  await assert.rejects(d.run(),/already used/);
+  await assert.rejects((await a.direct('listOwnDevices',{},{expiresAt:Date.now()+600000})).run(),/time out of range/);
+  await assert.rejects((await a.direct('listOwnDevices',{},{expiresAt:Date.now()-1000})).run(),/time out of range/);
+  const forged=await a.direct('listOwnDevices',{});forged.challenge.operation='bundleStatus';await assert.rejects(service.direct('ferv-test-alice',forged.challenge,{},forged.signature),/Invalid device proof|payload/);
+  await assert.rejects(service.direct('ferv-test-bob',(await a.direct('listOwnDevices',{})).challenge,{},'00'),/time out of range|Invalid/);}
  assert.equal((await a.call('listPeerDevices',{targetUid:target.targetUid,requestId})).devices[0].deviceId,b.deviceId);
  assert.equal((await b.call('bundleStatus',{})).remaining,1);
  const claimed=await a.call('claimBundle',target);

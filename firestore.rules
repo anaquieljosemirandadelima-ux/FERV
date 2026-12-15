@@ -22,6 +22,20 @@ service cloud.firestore {
     }
     function strList(v, max) { return v is list && v.size() <= max; }
     function optNum(v, lo, hi) { return v == null || (v is number && v >= lo && v <= hi); }
+    // Moderador: claim fervModerator no token, com conta ativa. Nunca o próprio app do dono.
+    function isMod() { return hasAccount() && request.auth.token.fervModerator == true; }
+    // Imagem JPEG em data URI guardada no próprio Firestore (o projeto não usa Firebase Storage).
+    function jpeg(v, max) { return v is string && v.size() > 30 && v.size() <= max && v.matches('^data:image/jpeg;base64,[A-Za-z0-9+/]+=*$'); }
+    function photoSlots() { return ['p1','p2','p3','p4','p5','p6']; }
+    function profileOf(uid) { return get(/databases/$(database)/documents/profiles/$(uid)).data; }
+    function profileAfter(uid) { return getAfter(/databases/$(database)/documents/profiles/$(uid)).data; }
+    function verificationOf(uid) { return /databases/$(database)/documents/verificationRequests/$(uid); }
+    // Fotos que aparecem no perfil e nos cards (Perto/Status): o selo vale só para estes valores.
+    function samePhotos(a, b) {
+      return a.get('photos', []) == b.get('photos', [])
+        && a.get('photoURL', null) == b.get('photoURL', null)
+        && a.get('photoThumb', null) == b.get('photoThumb', null);
+    }
 
     // Dados privados: só a própria pessoa lê. Data de nascimento não muda depois do cadastro.
     match /users/{uid} {
@@ -38,7 +52,8 @@ service cloud.firestore {
     // Perfil público: lido por quem tem conta. Escrito só pelo dono, com campos e limites validados.
     match /profiles/{uid} {
       function validProfile(d) {
-        return d.keys().hasOnly(['displayName', 'age', 'photoURL', 'bio', 'heightCm', 'weightKg', 'bodyType', 'styles', 'lookingFor', 'interests', 'visible', 'updatedAt'])
+        return d.keys().hasOnly(['displayName', 'age', 'photoURL', 'bio', 'heightCm', 'weightKg', 'bodyType', 'styles', 'lookingFor', 'interests', 'visible', 'updatedAt',
+            'photos', 'photoThumb', 'gender', 'orientation', 'availableUntil', 'joinedAt', 'verified'])
           && d.displayName is string && d.displayName.size() > 0 && d.displayName.size() <= 30
           && d.age is int && d.age >= 18 && d.age <= 100
           && (d.photoURL == null || (d.photoURL is string && d.photoURL.size() < 2048))
@@ -47,21 +62,146 @@ service cloud.firestore {
           && (d.bodyType == null || d.bodyType in ['Magro', 'Atlético', 'Normal', 'Parrudo', 'Forte'])
           && strList(d.styles, 6) && strList(d.lookingFor, 3) && strList(d.interests, 6)
           && d.visible is bool
-          && d.updatedAt == request.time;
+          && d.updatedAt == request.time
+          // Galeria: até 6 posições fixas (p1..p6), sem repetição; a foto fica em profiles/{uid}/photos/{slot}.
+          && (!('photos' in d) || (d.photos is list && d.photos.size() <= 6 && d.photos.hasOnly(photoSlots()) && d.photos.toSet().size() == d.photos.size()))
+          && (!('photoThumb' in d) || d.photoThumb == null || jpeg(d.photoThumb, 60000))
+          && (!('gender' in d) || d.gender == null || d.gender in ['Homem cis', 'Homem trans', 'Não binário', 'Outro'])
+          && (!('orientation' in d) || d.orientation == null || d.orientation in ['Gay', 'Bissexual', 'Pansexual', 'Queer', 'Outro'])
+          // "Disponível agora" vale no máximo 2 h a partir da gravação.
+          && (!('availableUntil' in d) || d.availableUntil == null || (d.availableUntil is timestamp && d.availableUntil <= request.time + duration.value(2, 'h')))
+          && (!('joinedAt' in d) || d.joinedAt is timestamp)
+          && (!('verified' in d) || d.verified is bool);
+      }
+      // O dono nunca liga o selo. Ele só se mantém se nenhuma foto nova entrar (trocar foto exige nova verificação).
+      // A miniatura do card (photoThumb) também conta: só pode ficar igual ou ser apagada.
+      function ownerKeepsBadge() {
+        let before = resource.data.get('verified', false);
+        let after = request.resource.data.get('verified', false);
+        return after == false || (after == before
+          && request.resource.data.get('photoURL', null) == resource.data.get('photoURL', null)
+          && (request.resource.data.get('photoThumb', null) == resource.data.get('photoThumb', null) || request.resource.data.get('photoThumb', null) == null)
+          && request.resource.data.get('photos', []).toSet().difference(resource.data.get('photos', []).toSet()).size() == 0);
+      }
+      // Moderador muda apenas o selo, e só liga com pedido aprovado no mesmo lote cujas fotos
+      // (gravadas no envio da selfie) ainda são exatamente as do perfil.
+      function moderatorBadge() {
+        return isMod() && request.auth.uid != uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['verified'])
+          && request.resource.data.verified is bool
+          && (request.resource.data.verified == false
+            || (getAfter(verificationOf(uid)).data.status == 'approved'
+              && samePhotos(getAfter(verificationOf(uid)).data, resource.data)));
       }
       allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true && unrestricted(uid) && notBlocked(request.auth.uid,uid));
       allow list: if false;
       // No cadastro o perfil é criado no mesmo lote que users/{uid}; getAfter confere a data de nascimento.
       allow create: if isOwner(uid) && unrestricted(uid) && validProfile(request.resource.data)
+        && request.resource.data.get('verified', false) == false
+        && (!('joinedAt' in request.resource.data) || request.resource.data.joinedAt == request.time)
         && adultBirth(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate)
         && request.resource.data.age == ageAt(getAfter(/databases/$(database)/documents/users/$(uid)).data.birthDate);
       // A idade não pode ser editada pelo app.
-      allow update: if isOwner(uid) && hasAccount() && validProfile(request.resource.data) && request.resource.data.age == resource.data.age
-        && (request.resource.data.visible == true || !existsAfter(/databases/$(database)/documents/discoveries/$(uid)));
+      allow update: if (isOwner(uid) && hasAccount() && validProfile(request.resource.data) && request.resource.data.age == resource.data.age
+        && request.resource.data.get('joinedAt', null) == resource.data.get('joinedAt', null)
+        && ownerKeepsBadge()
+        && (request.resource.data.visible == true || !existsAfter(/databases/$(database)/documents/discoveries/$(uid))))
+        || moderatorBadge();
       allow delete: if false;
     }
 
-    // Descoberta opt-in: somente geohash reduzido, sem coordenadas.
+    // Fotos extras do perfil: mesma leitura do perfil; só o dono grava, em uma das 6 posições listadas no perfil.
+    // Gravar foto exige que o perfil fique sem selo no mesmo lote (foto nova = nova verificação).
+    match /profiles/{uid}/photos/{slot} {
+      // Foto fora da lista do perfil (sobra de edição antiga) não é lida por outras contas.
+      allow get: if isOwner(uid) || (hasAccount() && profileOf(uid).visible == true && slot in profileOf(uid).get('photos', [])
+        && unrestricted(uid) && notBlocked(request.auth.uid, uid));
+      allow list: if isOwner(uid) && request.query.limit <= 6;
+      // Pedido de verificação pendente é cancelado no mesmo lote: a moderação nunca aprova foto trocada depois.
+      allow create, update: if isOwner(uid) && hasAccount() && slot in photoSlots()
+        && request.resource.data.keys().hasOnly(['data', 'updatedAt'])
+        && jpeg(request.resource.data.data, 700000)
+        && request.resource.data.updatedAt == request.time
+        && slot in profileAfter(uid).get('photos', [])
+        && profileAfter(uid).get('verified', false) == false
+        && (!existsAfter(verificationOf(uid)) || getAfter(verificationOf(uid)).data.status != 'pending');
+      allow delete: if isOwner(uid);
+    }
+
+    // Quem viu seu perfil: 1 registro por visitante por dia (UTC). O ID e o campo viewer são o próprio
+    // autor, então ninguém registra visita em nome de outra pessoa. Só o dono do perfil lê; some em 7 dias.
+    match /users/{owner}/profileViews/{id} {
+      allow get: if isOwner(owner) && resource.data.at > request.time - duration.value(7, 'd');
+      allow list: if isOwner(owner) && request.query.limit <= 200;
+      allow create, update: if hasAccount() && owner != request.auth.uid
+        && id == request.auth.uid + '_' + string(int(request.time.toMillis() / 86400000))
+        && request.resource.data.keys().hasOnly(['viewer', 'at'])
+        && request.resource.data.viewer == request.auth.uid
+        && request.resource.data.at == request.time
+        && targetVisible(owner) && notBlocked(owner, request.auth.uid)
+        && profileOf(request.auth.uid).visible == true;
+      allow delete: if isOwner(owner);
+    }
+
+    // Status 24 h: índice pequeno (statuses/{uid}) + até 10 posições (s1..s10) em statusItems.
+    // Só contatos aceitos e sem bloqueio leem. Leitura individual recusa item com mais de 24 h e a lista de
+    // quem não é o dono precisa filtrar createdAt > agora - 24 h (o servidor não entrega item vencido).
+    function statusViewer(owner) {
+      return isOwner(owner) || (hasAccount() && unrestricted(owner) && notBlocked(owner, request.auth.uid) && acceptedPair(owner, request.auth.uid));
+    }
+    match /statuses/{owner} {
+      allow get: if statusViewer(owner);
+      allow list: if false;
+      allow create, update: if isOwner(owner) && hasAccount()
+        && request.resource.data.keys().hasOnly(['updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isOwner(owner);
+    }
+    match /statuses/{owner}/statusItems/{slot} {
+      allow get: if statusViewer(owner) && resource.data.createdAt > request.time - duration.value(24, 'h');
+      allow list: if request.query.limit <= 10 && (isOwner(owner)
+        || (statusViewer(owner) && resource.data.createdAt > request.time - duration.value(24, 'h')));
+      allow create, update: if isOwner(owner) && hasAccount()
+        && slot in ['s1','s2','s3','s4','s5','s6','s7','s8','s9','s10']
+        && request.resource.data.keys().hasOnly(['kind', 'image', 'text', 'color', 'createdAt'])
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.text is string && request.resource.data.text.size() <= 200
+        && request.resource.data.color in ['#FACC15', '#EC4899', '#8B5CF6', '#F97316', '#111827']
+        && ((request.resource.data.kind == 'image' && jpeg(request.resource.data.image, 700000))
+          || (request.resource.data.kind == 'text' && request.resource.data.image == null && request.resource.data.text.size() > 0))
+        && getAfter(/databases/$(database)/documents/statuses/$(owner)).data.updatedAt == request.time;
+      allow delete: if isOwner(owner);
+    }
+
+    // Verificação por selfie: o dono envia; a fila é lida e decidida só por moderador (claim fervModerator),
+    // que nunca decide o próprio pedido. Ao decidir, a selfie é apagada do documento.
+    // O pedido guarda photos/photoURL/photoThumb do perfil no envio; o moderador reenvia esses valores e o
+    // createdAt que viu, então só aprova exatamente o pedido e as fotos que estavam na tela.
+    match /verificationRequests/{uid} {
+      allow get: if isOwner(uid) || isMod();
+      allow list: if isMod() && request.query.limit <= 20;
+      allow create, update: if isOwner(uid) && hasAccount()
+        && (resource == null || resource.data.status != 'pending')
+        && request.resource.data.keys().hasOnly(['selfie', 'status', 'createdAt', 'photos', 'photoURL', 'photoThumb'])
+        && request.resource.data.keys().hasAll(['photos', 'photoURL', 'photoThumb'])
+        && jpeg(request.resource.data.selfie, 700000)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && samePhotos(request.resource.data, profileOf(uid))
+        && profileOf(uid).visible == true
+        && profileOf(uid).get('verified', false) == false;
+      allow update: if isMod() && request.auth.uid != uid && resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['selfie', 'status', 'createdAt', 'photos', 'photoURL', 'photoThumb', 'reviewedBy', 'reviewedAt'])
+        && request.resource.data.status in ['approved', 'rejected']
+        && request.resource.data.selfie == null
+        && request.resource.data.createdAt == resource.data.createdAt
+        && samePhotos(request.resource.data, resource.data)
+        && request.resource.data.reviewedBy == request.auth.uid
+        && request.resource.data.reviewedAt == request.time;
+      allow delete: if isOwner(uid) || isMod();
+    }
+
+    // Descoberta opt-in: geohash (até ~5 m), lido só pelo dono e pelo servidor; nunca coordenadas.
     match /discoveries/{uid} {
       allow get: if isOwner(uid);
       allow list: if false;
@@ -69,7 +209,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true
         && request.resource.data.keys().hasOnly(['geohash','updatedAt'])
         && request.resource.data.geohash is string
-        && request.resource.data.geohash.matches('^[0123456789bcdefghjkmnpqrstuvwxyz]{5}$')
+        && request.resource.data.geohash.matches('^[0123456789bcdefghjkmnpqrstuvwxyz]{5}([0123456789bcdefghjkmnpqrstuvwxyz]{4})?$')
         && request.resource.data.updatedAt == request.time;
       allow delete: if isOwner(uid);
     }
@@ -283,12 +423,16 @@ service cloud.firestore {
       allow delete: if isOwner(uid);
     }
     match /presence/{uid} {
+      // Online/visto por último (só horário, sem local): só contatos aceitos. Quem está perto recebe esse dado
+      // pelo servidor junto com a busca do Perto (que já confere distância, bloqueio e conta restrita).
       allow get: if isOwner(uid) || (hasAccount() && resource.data.visible == true
-        && notBlocked(uid,request.auth.uid) && acceptedPair(uid,request.auth.uid)
-        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
+        && notBlocked(uid,request.auth.uid)
+        && get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true
+        && acceptedPair(uid,request.auth.uid));
       allow list: if false;
-      allow create, update: if isOwner(uid) && hasAccount() && request.resource.data.keys().hasOnly(['visible','activeAt'])
+      allow create, update: if isOwner(uid) && hasAccount() && request.resource.data.keys().hasOnly(['visible','activeAt','online'])
         && request.resource.data.visible is bool && request.resource.data.activeAt == request.time
+        && (!('online' in request.resource.data) || request.resource.data.online is bool)
         && (request.resource.data.visible == false || get(/databases/$(database)/documents/profiles/$(uid)).data.visible == true);
       allow delete: if isOwner(uid);
     }

@@ -29,6 +29,10 @@ const origin='https://ferv.example';
  assert.equal((await call(h,{headers:ok,body:'not json'})).status,400);
  for(const url of ['/discovery/nearby','/moderation/list','/privacy/delete-request','/push/register'])assert.equal((await call(h,{url,headers:ok})).status,503,url);
  const r=await call(h,{url:'/execute',headers:ok});assert.equal(r.status,200);assert.equal(r.headers['cache-control'],'no-store');
+ // /warm: sem login, só GET, devolve a hora do servidor e acorda o Firestore no máximo 1x por minuto.
+ {let n=0;const {warmer}=require('../../server/chat-v3/admin-handler.cjs');const w=warmer({collection:()=>({doc:()=>({get:async()=>{n++;}})})});const hw=handler(service,{enabled:true,allowedOrigins:[origin],rateLimit,warm:w});
+  const a=await call(hw,{method:'GET',url:'/warm'});assert.equal(a.status,200);assert.equal(typeof a.body.now,'number');await call(hw,{method:'GET',url:'/warm'});assert.equal(n,1);
+  assert.equal((await call(hw,{method:'POST',url:'/warm',headers:ok})).status,404);}
  // Startup refuses a service account from another Firebase project before any network use.
  const {spawnSync}=require('node:child_process'),start=require('node:path').join(__dirname,'../../server/chat-v3/start.cjs');
  const env={...process.env,FERV_CHAT_V3_ENABLED:'true',FERV_FIREBASE_PROJECT_ID:'fervo-c7b72',FERV_CHAT_V3_SERVICE_ACCOUNT_JSON:JSON.stringify({project_id:'other-project'})};
