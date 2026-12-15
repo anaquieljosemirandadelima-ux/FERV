@@ -7,6 +7,7 @@ const {drainCalls}=require('./calls.cjs');
 const {deletionWorker}=require('./deletion.cjs');
 const {drainRetention}=require('./retention.cjs');
 const {discoveryService}=require('./discovery.cjs');
+const {albumService}=require('./albums.cjs');
 // Explicit deploy-time Firebase Admin instances. No browser credentials.
 // Cada pedido conferia o token do Firebase duas vezes, com consulta de revogação na rede.
 // Guarda o resultado por 60 s nesta instância (só sucessos): login revogado deixa de valer em até 1 minuto.
@@ -38,7 +39,7 @@ function createAdminHandler({auth:rawAuth,db,messaging,enabled=false,allowedOrig
    tx.set(ref,{windowStart,count:count+1});return true;
   });
  }
- const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push,moderation:moderation({auth,db}),discovery:discoveryService({auth,db}),warm:warmer(db)});
+ const push=pushService({auth,db,messaging}),handle=handler(service,{enabled,allowedOrigins,rateLimit,push,moderation:moderation({auth,db}),discovery:discoveryService({auth,db}),albums:albumService({auth,db}),warm:warmer(db)});
  const deletion=deletionWorker({auth,db,enabled:enabled&&deletionEnabled});handle.drainDeletion=()=>deletion.drain();
  handle.drainPush=()=>push.drain();handle.drainCalls=()=>drainCalls(db);handle.drainRetention=()=>enabled?drainRetention(db):Promise.resolve(0);return handle;
 }

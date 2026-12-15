@@ -6,7 +6,7 @@
 const {loadConfig,createRuntime}=require('./config.cjs');
 const {timingSafeEqual}=require('node:crypto');
 const {later}=require('./http.cjs');
-const ROUTES={warm:'/warm',issue:'/issue',execute:'/execute',call:'/call','push-register':'/push/register','push-social':'/push/social','moderation-list':'/moderation/list','moderation-review':'/moderation/review','moderation-privacy':'/moderation/privacy','privacy-delete-request':'/privacy/delete-request','discovery-nearby':'/discovery/nearby'};
+const ROUTES={warm:'/warm',issue:'/issue',execute:'/execute',call:'/call','push-register':'/push/register','push-social':'/push/social','moderation-list':'/moderation/list','moderation-review':'/moderation/review','moderation-privacy':'/moderation/privacy','privacy-delete-request':'/privacy/delete-request','discovery-nearby':'/discovery/nearby','album-counts':'/albums/counts'};
 const SLICE_EVERY=60000,CRON_BUDGET=45000;
 function createVercelAdapter({env=process.env,runtime=createRuntime,now=Date.now}={}){
  let handle=null,failed=false,lastSlice=-Infinity;

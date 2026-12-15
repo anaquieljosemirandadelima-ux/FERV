@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { chatV3Enabled } from '@/lib/chatV3Enabled';
 import { useAuth } from '@/context/AuthProvider';
 import { useRelations } from '@/components/SocialUI';
@@ -9,7 +9,7 @@ import { Icon } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { GhostButton, PressScale, PrimaryButton, Screen, Sheet } from '@/components/ui';
 import { TAB_BAR_SPACE, useTabBarSpace } from '@/components/TabBar';
-import { ALBUM_DAYS, archiveAlbum, createAlbum, grantAlbum, renameAlbum, revokeAlbum, watchAlbums, watchShares, watchSharedAlbum, type Album, type AlbumShare } from '@/lib/albums';
+import { ALBUM_DAYS, archiveAlbum, createAlbum, fetchAlbumCounts, grantAlbum, itemsLabel, renameAlbum, revokeAlbum, watchAlbums, watchShares, watchSharedAlbum, type Album, type AlbumShare } from '@/lib/albums';
 import { friendlyError } from '@/lib/errors';
 import { C, F, T } from '@/theme';
 
@@ -20,6 +20,7 @@ export default function Albuns() {
   const [albums, setAlbums] = useState<Album[]>([]), [outgoing, setOutgoing] = useState<AlbumShare[]>([]), [incoming, setIncoming] = useState<AlbumShare[]>([]);
   const [tab, setTab] = useState<'mine' | 'shared'>('mine'), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true);
   const [naming, setNaming] = useState<{ id: string | null; title: string } | null>(null), [manage, setManage] = useState<Album | null>(null), [viewer, setViewer] = useState<string | null>(null), [days, setDays] = useState<number>(7), [confirm, setConfirm] = useState(false);
+  const [counts, setCounts] = useState<Record<string, number> | null>(null);
   const contacts = useRelations('requests', uid);
   const others = [...new Set([...contacts.sent, ...contacts.received].filter((x) => x.status === 'accepted').map((x) => (x.from === uid ? x.to : x.from)))];
   const { width } = useWindowDimensions(), card = Math.floor((Math.min(width, 600) - 40 - 12) / 2);
@@ -34,6 +35,9 @@ export default function Albuns() {
     const c = watchShares(uid, 'viewer', (v) => { if (active) { setIncoming(v); done(2); } }, fail);
     return () => { active = false; a(); b(); c(); };
   }, [uid]);
+  // Contagem de itens vem do servidor (só números); atualiza ao voltar para a aba e quando a lista muda.
+  const albumKey = albums.map((a) => a.id).join(',');
+  useFocusEffect(useCallback(() => { let live = true; if (!uid || !albumKey) { setCounts(null); return; } void fetchAlbumCounts().then((c) => { if (live) setCounts(c); }); return () => { live = false; }; }, [uid, albumKey]));
   async function act(fn: () => Promise<unknown>) { if (busy || !uid) return; setBusy(true); setError(null); try { await fn(); } catch (e) { setError(friendlyError(e)); } finally { setBusy(false); } }
   const live = incoming.filter((s) => s.expiresAt.toMillis() > Date.now());
   const openAlbum = (id: string) => { if (chatV3Enabled) router.push({ pathname: '/album/[id]', params: { id } }); };
@@ -62,7 +66,7 @@ export default function Albuns() {
                     <PressScale onPress={() => { setManage(a); setViewer(null); setConfirm(false); }} label={'Opções de ' + a.title} style={st.more}><Icon name="edit" size={16} stroke={2.2} /></PressScale>
                   </View>
                   <Text style={st.albumTitle} numberOfLines={1}>{a.title}</Text>
-                  <Text style={st.albumMeta}>{n ? n + (n === 1 ? ' pessoa vê' : ' pessoas veem') : 'Só você'}</Text>
+                  <Text style={st.albumMeta}>{counts && counts[a.id] !== undefined ? itemsLabel(counts[a.id]) : n ? n + (n === 1 ? ' pessoa vê' : ' pessoas veem') : 'Só você'}</Text>
                 </PressScale>
               </Enter>;
             })}
