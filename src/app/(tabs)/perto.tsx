@@ -9,16 +9,20 @@ import { usePrivateList, useRelations } from '@/components/SocialUI';
 import { Icon, type IconName } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { FiltersModal, DEFAULT_RADIUS } from '@/components/FiltersModal';
-import { PressScale, Screen } from '@/components/ui';
+import { PressScale, Screen, Toggle } from '@/components/ui';
+import { BoltBadge, OnlineDot, VerifiedBadge } from '@/components/ProfileBadges';
 import { useTabBarSpace } from '@/components/TabBar';
 import { distanceText, findNearby, removeLike, sendLike, type Nearby } from '@/lib/social';
-import { DEFAULT_FILTERS, filterNearby, type NearbyFilters } from '@/lib/discovery';
+import { DEFAULT_FILTERS, availableFirst, chipFilter, filterNearby, type NearbyChip, type NearbyFilters } from '@/lib/discovery';
+import { cardPhoto, isAvailable, setAvailable } from '@/lib/profile';
+import { loadNearbyPresence, type NearbySeen } from '@/lib/nearbyPresence';
+import { serverNow } from '@/lib/serverClock';
 import { rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
 import { C, F } from '@/theme';
 import { sizedPhoto } from '@/lib/photoSize';
 
-type ChipId = 'all' | 'fav' | 'liked';
+type ChipId = NearbyChip;
 // Cache em memória por conta+lugar+raio, e uma única consulta em andamento por chave (toques rápidos não duplicam).
 const NEARBY_FRESH = 3 * 60 * 1000;
 const nearbyCache = new Map<string, { rows: Nearby[]; at: number }>(), inFlight = new Map<string, Promise<Nearby[]>>();
@@ -28,6 +32,8 @@ function nearbyOnce(key: string, run: () => Promise<Nearby[]>) {
 }
 const CHIPS: { id: ChipId; label: string; icon?: IconName }[] = [
   { id: 'all', label: 'Todos' },
+  { id: 'online', label: 'Online' },
+  { id: 'new', label: 'Novos', icon: 'spark' },
   { id: 'fav', label: 'Favoritos', icon: 'star' },
   { id: 'liked', label: 'Curtidos', icon: 'heart' },
 ];
@@ -35,7 +41,8 @@ const CHIPS: { id: ChipId; label: string; icon?: IconName }[] = [
 // "Pessoas por perto" igual ao protótipo: grade de fotos, chips e localização automática (sem botões de ativar/atualizar).
 export default function Perto() {
   const tabSpace = useTabBarSpace();
-  const { user, profile } = useAuth(), uid = user?.uid ?? '';
+  const { user, profile, setProfile } = useAuth(), uid = user?.uid ?? '';
+  const [seen, setSeen] = useState<Record<string, NearbySeen>>({}), [availBusy, setAvailBusy] = useState(false), [, tickNow] = useState(0);
   const router = useRouter();
   const discovery = useDiscovery(), { hash } = discovery;
   const [radius, setRadius] = useState<number>(DEFAULT_RADIUS), [filters, setFilters] = useState<NearbyFilters>(DEFAULT_FILTERS), [showFilters, setShowFilters] = useState(false);
@@ -62,6 +69,22 @@ export default function Perto() {
     return () => { active = false; };
   }, [uid, hash, radius, rev, discovery.revision, profile?.visible]);
 
+  // Bolinha online: lê só a presença de quem veio na busca; atualiza a cada minuto enquanto a lista existe.
+  const rowIds = rows.map((r) => r.uid).sort().join(',');
+  useEffect(() => {
+    setSeen({}); if (!rowIds) return;
+    let live = true;
+    const load = () => void loadNearbyPresence(rowIds.split(',')).then((v) => { if (live) setSeen(v); }).catch(() => {});
+    load(); const timer = setInterval(() => { load(); tickNow((t) => t + 1); }, 60000);
+    return () => { live = false; clearInterval(timer); };
+  }, [rowIds]);
+  const available = !!profile && isAvailable(profile, serverNow());
+  async function toggleAvailable(on: boolean) {
+    if (!uid || !profile || availBusy) return; setAvailBusy(true); setError(null);
+    try { const availableUntil = await setAvailable(uid, on, serverNow()); setProfile({ ...profile, availableUntil }); }
+    catch (e) { setError(friendlyError(e)); } finally { setAvailBusy(false); }
+  }
+
   async function toggleLike(other: string, liked: boolean) {
     if (!uid || lock.current) return; lock.current = true; setError(null);
     try { await (liked ? removeLike(uid, other) : sendLike(uid, other)); } catch (e) { setError(friendlyError(e)); } finally { lock.current = false; }
@@ -69,7 +92,8 @@ export default function Perto() {
 
   const all = hash && profile?.visible && !blocks.loading && !blocks.error ? filterNearby(rows, filters, blocks.ids) : [];
   const likedIds = new Set(likes.sent.map((x) => x.to));
-  const people = all.filter((r) => chip === 'all' || (chip === 'fav' ? favorites.ids.includes(r.uid) : likedIds.has(r.uid)));
+  const onlineIds = new Set(Object.entries(seen).filter(([, v]) => v.online).map(([k]) => k));
+  const people = availableFirst(chipFilter(all, chip, { online: onlineIds, favorites: favorites.ids, liked: likedIds, now: serverNow() }), serverNow());
   const busy = loading || discovery.loading || discovery.busy || blocks.loading;
   const err = discovery.error || error || likes.error || favorites.error || blocks.error;
   const subtitle = (discovery.place ?? 'Sua região') + ' · até ' + radius + ' km';
@@ -91,13 +115,21 @@ export default function Perto() {
           <PressScale onPress={() => setShowFilters(true)} label="Filtros" style={st.filterBtn}><Icon name="filter" size={22} stroke={2.2} /></PressScale>
         </Enter>
       </View>
+      {profile?.visible ? <Enter kind="rise" delay={20} style={st.avail}>
+        <View style={st.availIcon}><Svg width={18} height={18} viewBox="0 0 24 24"><Path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="none" stroke={C.ink} strokeWidth={2} strokeLinejoin="round" /></Svg></View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={st.availTitle}>Disponível agora</Text>
+          <Text style={st.availSub} numberOfLines={1}>{available && profile.availableUntil ? 'Você aparece primeiro até ' + profile.availableUntil.toDate().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Apareça primeiro para quem está perto'}</Text>
+        </View>
+        <Toggle value={available} onChange={(v) => void toggleAvailable(v)} label="Disponível agora" disabled={availBusy} />
+      </Enter> : null}
       <FlatList horizontal data={CHIPS} keyExtractor={(c) => c.id} showsHorizontalScrollIndicator={false} contentContainerStyle={st.chips}
         renderItem={({ item: c, index }) => {
           const on = chip === c.id;
           return (
             <Enter kind="rise" delay={index * 30}>
               <PressScale onPress={() => setChip(c.id)} label={c.label} style={[st.chip, on ? st.chipOn : null]}>
-                {c.icon ? <Icon name={c.icon} size={17} stroke={2} /> : null}
+                {c.id === 'online' ? <View style={st.chipDot} /> : c.icon ? <Icon name={c.icon} size={17} stroke={2} /> : null}
                 <Text style={[st.chipText, on ? { fontFamily: F.bold } : null]}>{c.label}</Text>
               </PressScale>
             </Enter>
@@ -130,7 +162,8 @@ export default function Perto() {
           const liked = likedIds.has(item.uid), distance = distanceText(item);
           return (
             <Enter kind="up" delay={Math.min(index, 12) * 40}>
-              <Tile width={tileW} name={item.profile.displayName} photo={item.profile.photoURL} distance={distance} liked={liked} fav={favorites.ids.includes(item.uid)}
+              <Tile width={tileW} name={item.profile.displayName} photo={cardPhoto(item.profile)} distance={distance} liked={liked} fav={favorites.ids.includes(item.uid)}
+                online={!!seen[item.uid]?.online} available={isAvailable(item.profile, serverNow())} verified={item.profile.verified === true}
                 onOpen={() => { rememberPerson(item.uid, { profile: item.profile, distance }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item.uid } }); }}
                 onLike={() => void toggleLike(item.uid, liked)} />
             </Enter>
@@ -143,7 +176,7 @@ export default function Perto() {
   );
 }
 
-function Tile({ width, name, photo, distance, liked, fav, onOpen, onLike }: { width: number; name: string; photo: string | null; distance: string; liked: boolean; fav: boolean; onOpen: () => void; onLike: () => void }) {
+function Tile({ width, name, photo, distance, liked, fav, online, available, verified, onOpen, onLike }: { width: number; name: string; photo: string | null; distance: string; liked: boolean; fav: boolean; online: boolean; available: boolean; verified: boolean; onOpen: () => void; onLike: () => void }) {
   return (
     <PressScale onPress={onOpen} label={'Ver perfil de ' + name} style={[st.tile, { width }]}>
       {photo ? <Image source={{ uri: sizedPhoto(photo) ?? photo }} style={StyleSheet.absoluteFill} contentFit="cover" transition={450} accessible={false} />
@@ -152,9 +185,13 @@ function Tile({ width, name, photo, distance, liked, fav, onOpen, onLike }: { wi
         <Defs><LinearGradient id="t" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#000" stopOpacity={0} /><Stop offset="1" stopColor="#000" stopOpacity={0.72} /></LinearGradient></Defs>
         <Rect x="0" y="0" width="1" height="1" fill="url(#t)" />
       </Svg>
-      {fav ? <View style={st.favTag}><Icon name="star" size={14} stroke={2.4} /></View> : null}
+      <View style={st.tags} pointerEvents="none">
+        {available ? <BoltBadge /> : null}
+        {fav ? <View style={st.favTag}><Icon name="star" size={14} stroke={2.4} /></View> : null}
+      </View>
+      <View style={st.dot} pointerEvents="none"><OnlineDot online={online} /></View>
       <View style={st.info} pointerEvents="none">
-        <Text style={st.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{name}</Text>
+        <View style={st.nameRow}><Text style={st.name} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{name}</Text>{verified ? <VerifiedBadge size={16} /> : null}</View>
         <View style={st.distRow}><Icon name="pin" size={14} color="#FFFFFF" stroke={2.2} /><Text style={st.dist} numberOfLines={1}>{distance}</Text></View>
       </View>
       <PressScale onPress={onLike} label={(liked ? 'Descurtir ' : 'Curtir ') + name} style={[st.heart, { backgroundColor: liked ? C.yellow : 'rgba(255,255,255,.85)' }]}>
@@ -198,13 +235,21 @@ const st = StyleSheet.create({
   tile: { height: 190, borderRadius: 18, overflow: 'hidden', backgroundColor: C.border },
   noPhoto: { alignItems: 'center', justifyContent: 'center' },
   shade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 96 },
-  favTag: { position: 'absolute', top: 8, left: 8, width: 26, height: 26, borderRadius: 13, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
-  info: { position: 'absolute', left: 10, right: 8, bottom: 10, gap: 2 },
-  name: { fontFamily: F.heavy, fontSize: 19, letterSpacing: -0.3, color: '#FFFFFF' },
+  tags: { position: 'absolute', top: 8, left: 8, flexDirection: 'row', gap: 4 },
+  favTag: { width: 26, height: 26, borderRadius: 13, backgroundColor: C.yellow, alignItems: 'center', justifyContent: 'center' },
+  dot: { position: 'absolute', top: 9, right: 9 },
+  info: { position: 'absolute', left: 10, right: 42, bottom: 10, gap: 2 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  name: { fontFamily: F.heavy, fontSize: 19, letterSpacing: -0.3, color: '#FFFFFF', flexShrink: 1 },
   distRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   dist: { fontFamily: F.regular, fontSize: 15, color: '#FFFFFF', flexShrink: 1 },
-  // Canto de cima, como o ponto do HTML: nome e distância ficam com a largura toda do card.
-  heart: { position: 'absolute', right: 6, top: 6, width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  // Como no protótipo: bolinha de presença no canto de cima e coração embaixo à direita.
+  heart: { position: 'absolute', right: 8, bottom: 10, width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  avail: { marginHorizontal: 20, marginTop: 12, minHeight: 60, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20, borderWidth: 1, borderColor: C.border, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  availIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: C.field, alignItems: 'center', justifyContent: 'center' },
+  availTitle: { fontFamily: F.heavy, fontSize: 15, color: C.ink },
+  availSub: { fontFamily: F.regular, fontSize: 13, color: C.text2 },
+  chipDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: C.online },
   empty: { marginTop: 50, alignItems: 'center', gap: 8, paddingHorizontal: 28 },
   emptyIcon: { width: 96, height: 96, borderRadius: 48, backgroundColor: C.yellowSoft, alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { marginTop: 6, fontFamily: F.heavy, fontSize: 18, color: C.ink, textAlign: 'center' },

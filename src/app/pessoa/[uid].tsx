@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
@@ -13,7 +13,12 @@ import { Enter } from '@/components/Motion';
 import { PressScale } from '@/components/ui';
 import { recallPerson } from '@/lib/personCache';
 import { removeLike, respond, sendLike, sendRequest, setPrivateItem, watchRelationProfile } from '@/lib/social';
-import type { PublicProfile } from '@/lib/profile';
+import type { PhotoSlot, PublicProfile } from '@/lib/profile';
+import { loadPhoto } from '@/lib/profilePhotos';
+import { recordView } from '@/lib/profileViews';
+import { loadNearbyPresence, type NearbySeen } from '@/lib/nearbyPresence';
+import { seenText } from '@/lib/notificationState';
+import { VerifiedBadge } from '@/components/ProfileBadges';
 import { friendlyError } from '@/lib/errors';
 import { C, F } from '@/theme';
 
@@ -25,7 +30,25 @@ export default function Pessoa() {
   const [profile, setProfile] = useState<PublicProfile | null>(cached?.profile ?? null), [checked, setChecked] = useState(!!cached);
   const [menu, setMenu] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const likes = useRelations('likes', me), requests = useRelations('requests', me), favorites = usePrivateList('favorites', me);
-  const lock = useRef(false), self = !!me && me === other;
+  const lock = useRef(false), self = !!me && me === other, { width } = useWindowDimensions();
+  const [gallery, setGallery] = useState<string[]>([]), [page, setPage] = useState(0), [seen, setSeen] = useState<NearbySeen>({ online: false, lastSeen: null });
+  const slots = (profile?.photos ?? []).join(',');
+  // Galeria: foto do Google (se houver) + fotos salvas no perfil, lidas sob demanda.
+  useEffect(() => {
+    let live = true; setGallery([]); setPage(0);
+    if (!other || !slots) return;
+    void Promise.all(slots.split(',').map((slot) => loadPhoto(other, slot as PhotoSlot).catch(() => null))).then((list) => { if (live) setGallery(list.filter((x): x is string => !!x)); });
+    return () => { live = false; };
+  }, [other, slots]);
+  // Registra a visita (Quem viu seu perfil) uma vez por dia.
+  useEffect(() => { if (me && other && !self && profile) void recordView(me, other); }, [me, other, self, !!profile]);
+  // Online / visto por último: só aparece se as regras liberarem (contato ou os dois no Perto).
+  useEffect(() => {
+    if (!other || self) return; let live = true;
+    const load = () => void loadNearbyPresence([other]).then((v) => { if (live && v[other]) setSeen(v[other]); });
+    load(); const t = setInterval(load, 60000);
+    return () => { live = false; clearInterval(t); };
+  }, [other, self]);
   useEffect(() => {
     if (!other) return;
     return watchRelationProfile(other, (p) => { setProfile(p); setChecked(true); }, () => { setProfile(null); setChecked(true); });
@@ -50,11 +73,14 @@ export default function Pessoa() {
   if (!profile) {
     return <View style={[st.center, { paddingTop: insets.top }]}>{checked ? <><Text style={st.h2}>Perfil indisponível</Text><PressScale onPress={back} label="Voltar" style={st.ghost}><Text style={st.ghostText}>Voltar</Text></PressScale></> : <ActivityIndicator color={C.ink} />}</View>;
   }
+  const photos = [...(profile.photoURL ? [profile.photoURL] : []), ...gallery];
   const facts: [IconName, string][] = [];
   if (profile.heightCm) facts.push(['ruler', (profile.heightCm / 100).toFixed(2).replace('.', ',') + ' m']);
   if (profile.weightKg) facts.push(['weight', profile.weightKg + ' kg']);
   if (profile.bodyType) facts.push(['arm', profile.bodyType]);
   facts.push(['cake', profile.age + ' anos']);
+  if (profile.gender) facts.push(['male', profile.gender]);
+  if (profile.orientation) facts.push(['user', profile.orientation]);
   for (const s of profile.styles) facts.push(['user', s]);
 
   return (
@@ -62,13 +88,16 @@ export default function Pessoa() {
       <StatusBar style="light" />
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 40 }}>
         <View style={st.hero}>
-          {profile.photoURL ? <Image source={{ uri: profile.photoURL }} style={StyleSheet.absoluteFill} contentFit="cover" contentPosition={{ top: '35%', left: '50%' }} transition={450} accessibilityLabel={'Foto de ' + profile.displayName} />
+          {photos.length ? <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false} style={StyleSheet.absoluteFill}
+              onMomentumScrollEnd={(e: NativeSyntheticEvent<NativeScrollEvent>) => setPage(Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width)))}>
+              {photos.map((uri, i) => <Image key={i} source={{ uri }} style={{ width, height: 360 }} contentFit="cover" contentPosition={{ top: '35%', left: '50%' }} transition={450} accessibilityLabel={'Foto ' + (i + 1) + ' de ' + profile.displayName} />)}
+            </ScrollView>
             : <View style={[StyleSheet.absoluteFill, st.noPhoto]}><Icon name="user" size={90} color={C.muted} /></View>}
-          <Svg style={st.shadeTop} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
+          <Svg pointerEvents="none" style={st.shadeTop} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
             <Defs><LinearGradient id="a" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#000" stopOpacity={0.35} /><Stop offset="1" stopColor="#000" stopOpacity={0} /></LinearGradient></Defs>
             <Rect x="0" y="0" width="1" height="1" fill="url(#a)" />
           </Svg>
-          <Svg style={st.shadeBottom} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
+          <Svg pointerEvents="none" style={st.shadeBottom} width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 1 1">
             <Defs><LinearGradient id="b" x1="0" y1="0" x2="0" y2="1"><Stop offset="0" stopColor="#000" stopOpacity={0} /><Stop offset="1" stopColor="#000" stopOpacity={0.72} /></LinearGradient></Defs>
             <Rect x="0" y="0" width="1" height="1" fill="url(#b)" />
           </Svg>
@@ -82,9 +111,15 @@ export default function Pessoa() {
             <PressScale onPress={() => setMenu((v) => !v)} label="Mais opções" style={st.moreBtn}><Dots /></PressScale></>}
           </View>
           <Enter kind="rise" style={st.nameBox}>
-            <Text style={st.name} numberOfLines={1} adjustsFontSizeToFit>{profile.displayName}, {profile.age}</Text>
+            <View style={st.row}>
+              {seen.online ? <View style={st.onDot} accessibilityLabel="Online" /> : null}
+              <Text style={[st.name, { flexShrink: 1 }]} numberOfLines={1} adjustsFontSizeToFit>{profile.displayName}, {profile.age}</Text>
+              {profile.verified ? <VerifiedBadge size={26} /> : null}
+            </View>
             {cached?.distance ? <View style={st.row}><Icon name="pin" size={18} color="#FFFFFF" /><Text style={st.distance}>{cached.distance} de você</Text></View> : null}
+            {!seen.online && seen.lastSeen ? <Text style={st.seen}>{seenText(seen)}</Text> : null}
           </Enter>
+          {photos.length > 1 ? <View style={st.counter} pointerEvents="none"><Icon name="img" size={16} color="#FFFFFF" /><Text style={st.counterText}>{Math.min(page + 1, photos.length)}/{photos.length}</Text></View> : null}
         </View>
         {menu && !self ? <Enter kind="drop" style={st.menu}><PersonActions uid={me} other={other} favorite={fav} onBlocked={back} /></Enter> : null}
         {self ? <Enter kind="up" delay={60} style={st.actions}><PressScale onPress={() => router.push('/editar-perfil')} label="Editar perfil" style={st.talk}><Icon name="edit" size={22} stroke={2.2} /><Text style={st.talkText}>Editar perfil</Text></PressScale></Enter> : <>
@@ -125,7 +160,11 @@ const st = StyleSheet.create({
   topBtn: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
   starBtn: { width: 52, height: 52, borderRadius: 26, backgroundColor: 'rgba(17,24,39,.55)', alignItems: 'center', justifyContent: 'center' },
   moreBtn: { width: 44, height: 52, alignItems: 'center', justifyContent: 'center' },
-  nameBox: { position: 'absolute', left: 22, right: 22, bottom: 24, gap: 4 },
+  nameBox: { position: 'absolute', left: 22, right: 96, bottom: 24, gap: 4 },
+  onDot: { width: 14, height: 14, borderRadius: 7, backgroundColor: C.online },
+  seen: { fontFamily: F.regular, fontSize: 14, color: '#FFFFFF', opacity: 0.9 },
+  counter: { position: 'absolute', right: 16, bottom: 26, height: 40, paddingHorizontal: 14, borderRadius: 20, backgroundColor: 'rgba(17,24,39,.6)', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  counterText: { fontFamily: F.bold, fontSize: 16, color: '#FFFFFF' },
   name: { fontFamily: F.heavy, fontSize: 34, letterSpacing: -0.8, color: '#FFFFFF' },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   distance: { fontFamily: F.regular, fontSize: 17, color: '#FFFFFF' },
