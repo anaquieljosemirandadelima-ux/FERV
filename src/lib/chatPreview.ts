@@ -8,7 +8,7 @@ const cache = new Map<string, Preview>();
 
 export function describe(m: LocalChatMessage, uid: string): Preview {
   const mime = m.media?.mime ?? '';
-  const text = m.media ? (mime.startsWith('image/') ? 'Foto' : mime.startsWith('audio/') ? 'Mensagem de voz' : mime.startsWith('video/') ? 'Vídeo' : 'Arquivo') : m.text;
+  const text = m.once ? (m.opened ? 'Foto aberta' : 'Foto · visualização única') : m.media ? (mime.startsWith('image/') ? 'Foto' : mime.startsWith('audio/') ? 'Mensagem de voz' : mime.startsWith('video/') ? 'Vídeo' : 'Arquivo') : m.text;
   return { text: text.replace(/\s+/g, ' ').trim(), at: m.createdAt, mine: m.from === uid, failed: !!m.error };
 }
 
@@ -23,7 +23,7 @@ export function usePreviews(uid: string | undefined, ids: string[], tick: number
         const rt = await chatRuntime(uid);
         for (const id of ids) {
           if (!alive) return;
-          const rows = await rt.history(id).catch(() => [] as LocalChatMessage[]);
+          const rows = (await rt.historyPage(id, 1).catch(() => ({ rows: [] as LocalChatMessage[], more: false }))).rows;
           const last = rows[rows.length - 1];
           if (!last) continue;
           const p = describe(last, uid);

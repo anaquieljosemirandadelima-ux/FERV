@@ -12,8 +12,42 @@ const key=(requestId:string,from:string,id:string)=>prefix(requestId)+from+'.'+i
 const pinKey=(uid:string,id:string)=>'ferv.v3.pin.'+uid+'.'+id;
 const sameIdentity=(a:unknown,b:unknown)=>canonical(a as Json)===canonical(b as Json);
 const MAX_TEXT=2000,ROTATION=2*86400000;
+// Índices locais (todos dentro do mesmo banco cifrado):
+// - idx: mensagens da conversa em ordem da mais nova para a mais antiga (tempo invertido), para paginar o histórico;
+// - pending: fila de envio (sobrevive a fechar o app), em ordem de criação;
+// - ctl: avisos de controle ainda não entregues (reação, foto única aberta);
+// - react: reações de cada mensagem, separadas da linha da mensagem para não brigar com o reenvio.
+const T13=9999999999999;
+const pad13=(n:number)=>String(Math.max(0,Math.min(T13,Math.floor(n)))).padStart(13,'0');
+const enc=encodeURIComponent;
+const idxPrefix=(requestId:string)=>'ferv.v3.idx.'+enc(requestId)+'.';
+const idxKey=(m:{requestId:string;from:string;id:string;createdAt:number})=>idxPrefix(m.requestId)+pad13(T13-m.createdAt)+'.'+m.from+'.'+m.id;
+const idxReady=(requestId:string)=>'ferv.v3.idxready.'+enc(requestId);
+const PENDING='ferv.v3.pending.',PENDING_READY='ferv.v3.pendingready';
+const pendingKey=(m:{requestId:string;id:string;createdAt:number})=>PENDING+enc(m.requestId)+'.'+pad13(m.createdAt)+'.'+m.id;
+const CONTROL='ferv.v3.ctl.',CONTROL_TTL=7*86400000;
+const reactKey=(requestId:string,from:string,id:string)=>'ferv.v3.react.'+enc(requestId)+'.'+from+'.'+id;
+const HEX32=/^[a-f0-9]{32}$/;
+export const HISTORY_PAGE=50;
+// Mesmas 6 reações do protótipo aprovado (segurar a mensagem).
+export const REACTIONS=['👍','❤️','😂','😮','😢','🙏'] as const;
+// APK antigo não conhece "foto única": recebe só este texto (sem a foto) e continua funcionando.
+export const ONCE_FALLBACK='📷 Foto de visualização única. Atualize o FERV para ver.';
+export type Reactions={[uid:string]:string};
+export type ReactionTarget={id:string;from:string};
+export function validReaction(x:unknown):{id:string;from:string;emoji:string}|undefined{
+ const r=x as {id:string;from:string;emoji:string};
+ return r&&typeof r==='object'&&typeof r.id==='string'&&HEX32.test(r.id)&&typeof r.from==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.from)&&typeof r.emoji==='string'&&(r.emoji===''||(REACTIONS as readonly string[]).includes(r.emoji))?{id:r.id,from:r.from,emoji:r.emoji}:undefined;
+}
+// Foto única: só imagem, pelo servidor (não P2P) e fora de álbum.
+const validOnce=(p:unknown,owner:string):p is MediaPointer=>validPointer(p)&&p.owner===owner&&p.mime.startsWith('image/')&&p.transport===undefined&&p.albumId===null;
+// Divide uma chave "<prefixo><conversa>.<13 dígitos>.<resto>" de trás para frente (a conversa pode conter pontos).
+function splitTail(name:string,base:string,parts:number){
+ if(!name.startsWith(base))return null;const rest=name.slice(base.length).split('.');
+ if(rest.length<parts)return null;const tail=rest.splice(rest.length-parts,parts);return [rest.join('.'),...tail];
+}
 type Copy={targetDevice:string;ciphertext:Ciphertext;sent:boolean};
-export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'delivered'|'received';copies?:Copy[];targetDevices?:string[];error?:string;waiting?:boolean;media?:MediaPointer;reply?:Reply};
+export type LocalChatMessage={id:string;requestId:string;from:string;to:string;text:string;createdAt:number;status:'pending'|'sent'|'delivered'|'received';copies?:Copy[];targetDevices?:string[];error?:string;waiting?:boolean;media?:MediaPointer;reply?:Reply;once?:boolean;opened?:boolean;reactions?:Reactions};
 // Resposta a uma mensagem (como no WhatsApp): guarda id, autor e um trecho do texto.
 export type Reply={id:string;from:string;text:string};
 export function validReply(x:unknown):Reply|undefined{const r=x as Reply;return r&&typeof r==='object'&&typeof r.id==='string'&&/^[a-f0-9]{32}$/.test(r.id)&&typeof r.from==='string'&&r.from.length<=128&&typeof r.text==='string'&&r.text.length<=200?{id:r.id,from:r.from,text:r.text}:undefined;}
@@ -31,8 +65,12 @@ export class ChatV3Runtime{
  private closed=false;
  // Aparelhos do contato em cache por alguns minutos: corta idas ao servidor em cada envio/recebimento.
  private devCache=new Map<string,{at:number;devices:RemoteDevice[]}>();
- // Mensagens que acabaram de ser escritas e ainda estão na fila de gravação: aparecem no histórico na hora.
- private fresh=new Map<string,LocalChatMessage>();
+ // Chaves de índice já gravadas nesta sessão (evita regravar a cada atualização da mesma mensagem).
+ private indexedRows=new Set<string>();
+ private indexed=new Set<string>();
+ private pendingMigrated=false;
+ private reactLock:Promise<unknown>=Promise.resolve();
+ private opening=new Set<string>();
  private inboxV2:boolean|undefined;
  constructor(private readonly uid:string,private readonly storage:Store,private readonly transport:Transport,private readonly env:RuntimeEnvironment){}
  get publicKey(){return this.transport.publicKey;}
@@ -146,36 +184,86 @@ export class ChatV3Runtime{
   await this.call('publishBundle',{version:status.version+1,bundles:bundles as unknown as Json});
  });}
  private requireClient(){if(!this.client||!this.actor)throw new Error('Aparelho não ativado.');return this.client;}
- private async save(m:LocalChatMessage){await this.storage.setMetadata(key(m.requestId,m.from,m.id),JSON.stringify(m));}
+ private async save(m:LocalChatMessage){
+  const {reactions:_r,...row}=m;
+  await this.storage.setMetadata(key(m.requestId,m.from,m.id),JSON.stringify(row));
+  const ik=idxKey(m);if(!this.indexedRows.has(ik)){await this.storage.setMetadata(ik,'1');this.indexedRows.add(ik);}
+  // Fila de envio persistida: entra ao gravar pendente e sai quando o servidor aceitou.
+  if(m.from===this.uid){if(m.status==='pending')await this.storage.setMetadata(pendingKey(m),'1');else await this.storage.deleteMetadata(pendingKey(m));}
+ }
+ private list(){if(!this.storage.listMetadataKeys)throw new Error('Armazenamento de histórico indisponível.');return this.storage.listMetadataKeys.bind(this.storage);}
+ // Percorre todas as chaves de um prefixo, 100 por vez.
+ private async *keys(base:string){
+  const list=this.list();let after:string|undefined;
+  for(;;){const names=await list({prefix:base,...(after?{after}:{}),limit:100});yield* names;if(names.length<100)return;after=names[names.length-1];}
+ }
+ // Conversas gravadas antes do índice: monta o índice uma única vez.
+ private async ensureIndex(requestId:string){
+  if(this.indexed.has(requestId))return;
+  if(await this.storage.getMetadata(idxReady(requestId))!=='1'){
+   for await(const name of this.keys(prefix(requestId))){const raw=await this.storage.getMetadata(name);if(!raw)continue;const row=JSON.parse(raw) as LocalChatMessage;if(row.requestId!==requestId)continue;const ik=idxKey(row);await this.storage.setMetadata(ik,'1');this.indexedRows.add(ik);}
+   await this.storage.setMetadata(idxReady(requestId),'1');
+  }
+  this.indexed.add(requestId);
+ }
+ // Mensagens pendentes gravadas antes da fila persistida: entram na fila uma única vez.
+ private async migratePending(){
+  if(this.pendingMigrated)return;
+  if(await this.storage.getMetadata(PENDING_READY)!=='1'){
+   for await(const name of this.keys('ferv.v3.message.')){const raw=await this.storage.getMetadata(name);if(!raw)continue;const row=JSON.parse(raw) as LocalChatMessage;if(row.from===this.uid&&row.status==='pending')await this.storage.setMetadata(pendingKey(row),'1');}
+   await this.storage.setMetadata(PENDING_READY,'1');
+  }
+  this.pendingMigrated=true;
+ }
+ private async reactionsOf(requestId:string,from:string,id:string){const raw=await this.storage.getMetadata(reactKey(requestId,from,id));if(!raw)return undefined;try{const m=JSON.parse(raw) as Reactions;return m&&typeof m==='object'&&Object.keys(m).length?m:undefined;}catch{return undefined;}}
+ private setReaction(requestId:string,from:string,id:string,who:string,emoji:string){
+  const run=this.reactLock.then(async()=>{
+   const k=reactKey(requestId,from,id),map:Reactions=(await this.reactionsOf(requestId,from,id))??{};
+   if(emoji)map[who]=emoji;else delete map[who];
+   if(Object.keys(map).length)await this.storage.setMetadata(k,JSON.stringify(map));else await this.storage.deleteMetadata(k);
+  });
+  this.reactLock=run.catch(()=>{});return run;
+ }
  private async get(requestId:string,from:string,id:string){const raw=await this.storage.getMetadata(key(requestId,from,id));return raw?JSON.parse(raw) as LocalChatMessage:null;}
  // Leitura local: não espera a fila de rede, então a conversa abre e atualiza na hora.
- history(requestId:string){return (async()=>{
+ // Paginado pelo índice: só as "limit" mais novas (em ordem cronológica) e se há mais antigas.
+ async historyPage(requestId:string,limit:number=HISTORY_PAGE):Promise<{rows:LocalChatMessage[];more:boolean}>{
   if(this.closed)throw new Error('Chat fechado.');
-  if(!this.storage.listMetadataKeys)throw new Error('Armazenamento de histórico indisponível.');
-  const result:LocalChatMessage[]=[];let after:string|undefined;
-  for(;;){const names=await this.storage.listMetadataKeys({prefix:prefix(requestId),...(after?{after}:{}),limit:100});
-   for(const name of names){const raw=await this.storage.getMetadata(name);if(raw){const row=JSON.parse(raw) as LocalChatMessage;if(row.requestId===requestId)result.push(row);}}
-   if(names.length<100)break;after=names[names.length-1];
+  this.list();await this.ensureIndex(requestId);
+  const base=idxPrefix(requestId),want=limit+1,found:{from:string;id:string}[]=[];
+  for await(const name of this.keys(base)){
+   const parts=splitTail(name,base,3);if(!parts||parts[0]!==''||!/^\d{13}$/.test(parts[1]))continue;
+   found.push({from:parts[2],id:parts[3]});if(found.length>=want)break;
   }
-  for(const f of this.fresh.values())if(f.requestId===requestId&&!result.some(r=>r.id===f.id))result.push({...f});
-  return result.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id));
- })();}
- // Igual WhatsApp: a mensagem entra no histórico na hora (só gravação local) e a entrega segue em segundo plano, na fila.
+  const more=found.length>limit;
+  const rows=(await Promise.all(found.slice(0,limit).map(async f=>{
+   const raw=await this.storage.getMetadata(key(requestId,f.from,f.id));if(!raw)return null;
+   const row=JSON.parse(raw) as LocalChatMessage;if(row.requestId!==requestId)return null;
+   const reactions=await this.reactionsOf(requestId,row.from,row.id);return reactions?{...row,reactions}:row;
+  }))).filter((r):r is LocalChatMessage=>!!r);
+  return {rows:rows.sort((a,b)=>a.createdAt-b.createdAt||a.id.localeCompare(b.id)),more};
+ }
+ history(requestId:string){return this.historyPage(requestId,Number.MAX_SAFE_INTEGER-1).then(p=>p.rows);}
+ // Igual WhatsApp: a mensagem é gravada no banco cifrado (com a fila de envio) antes de voltar para a tela.
+ // Se o app fechar logo depois, ela continua pendente e sai sozinha na próxima abertura (flushPending).
  async send(requestId:string,peer:string,text:string,reply?:Reply){
   if(this.closed)throw new Error('Chat fechado.');
+  this.env.assertSession();
   const body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
   const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:[],...(reply?{reply}:{})};
-  this.fresh.set(id,{...row});
-  void this.exclusive(async()=>{try{await this.save(row);}finally{this.fresh.delete(id);}return this.resend(row);}).catch(()=>{});
+  await this.save(row);
+  // Relê do banco: se a fila já entregou esta mensagem (flushPending), não envia de novo.
+  // Aparelho ainda não ativado (app acabando de abrir): fica na fila sem erro e sai no próximo flushPending.
+  void this.exclusive(async()=>{if(!this.actor)return row;const cur=await this.get(requestId,this.uid,id);if(!cur||cur.status!=='pending')return cur;return this.resend(cur);}).catch(()=>{});
   return row;
  }
  // Resolve quando tudo que já está na fila de rede terminou.
  settled(){return this.exclusive(async()=>{}).catch(()=>{});}
- private async sendInternal(requestId:string,peer:string,text:string,media?:MediaPointer,expectedDevice?:string){
+ private async sendInternal(requestId:string,peer:string,text:string,media?:MediaPointer,expectedDevice?:string,once=false){
   const client=this.requireClient(),body=text.trim();if(!body||body.length>MAX_TEXT)throw new Error('Mensagem inválida.');
   const all=await this.peerDevicesInternal(peer,requestId),devices=all.filter(d=>d.identity);
   if(expectedDevice&&(devices.length!==1||devices[0].deviceId!==expectedDevice))throw new Error('Aparelhos mudaram; transferência direta cancelada.');
-  const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:devices.map(d=>d.deviceId),...(media?{media}:{})};
+  const id=hex(await this.env.random(16)),row:LocalChatMessage={id,requestId,from:this.uid,to:peer,text:body,createdAt:Date.now(),status:'pending',copies:[],targetDevices:devices.map(d=>d.deviceId),...(media?{media}:{}),...(once?{once:true}:{})};
   // Persist the draft before advancing any ratchet. Ciphertext is persisted
   // before network send; retry uses exactly the same ciphertext and ID.
   await this.save(row);
@@ -204,17 +292,68 @@ export class ChatV3Runtime{
   }
   return row;
  }
- // Entrega todas as mensagens pendentes desta conversa (ou de todas, sem requestId).
+ // Entrega todas as mensagens pendentes desta conversa (ou de todas, sem requestId), na ordem em que foram escritas,
+ // e depois os avisos de controle (reações, foto aberta) que ainda não saíram.
  flushPending(requestId?:string){return this.exclusive(async()=>{
   if(!this.client||!this.storage.listMetadataKeys)return 0;
-  const base=requestId?prefix(requestId):'ferv.v3.message.';let after:string|undefined,sent=0;
-  for(;;){const names=await this.storage.listMetadataKeys({prefix:base,...(after?{after}:{}),limit:100});
-   for(const name of names){const raw=await this.storage.getMetadata(name);if(!raw)continue;const row=JSON.parse(raw) as LocalChatMessage;
-    if(row.from===this.uid&&row.status==='pending'&&(!requestId||row.requestId===requestId)){const r=await this.resend(row);if(r.status==='sent')sent++;}}
-   if(names.length<100)break;after=names[names.length-1];
+  await this.migratePending();
+  const base=requestId?PENDING+enc(requestId)+'.':PENDING;let sent=0;
+  for await(const name of this.keys(base)){
+   const parts=splitTail(name,PENDING,2);if(!parts)continue;
+   let rid:string;try{rid=decodeURIComponent(parts[0]);}catch{continue;}
+   if(requestId&&rid!==requestId)continue;
+   const row=await this.get(rid,this.uid,parts[2]);
+   if(!row||row.from!==this.uid||row.status!=='pending'){await this.storage.deleteMetadata(name);continue;}
+   const r=await this.resend(row);if(r.status==='sent')sent++;
   }
+  await this.flushControls(requestId);
   return sent;
  });}
+ // Avisos de controle viajam cifrados como um recibo vazio ("receipt":[]): APKs antigos confirmam e ignoram.
+ private async queueControl(requestId:string,peer:string,body:{[key:string]:Json}){
+  const name=CONTROL+enc(requestId)+'.'+pad13(Date.now())+'.'+hex(await this.env.random(8));
+  await this.storage.setMetadata(name,JSON.stringify({requestId,peer,at:Date.now(),body}));
+  void this.exclusive(()=>this.flushControls(requestId)).catch(()=>{});
+ }
+ private async flushControls(requestId?:string){
+  if(!this.client||!this.actor)return;
+  const base=requestId?CONTROL+enc(requestId)+'.':CONTROL;
+  for await(const name of this.keys(base)){
+   const raw=await this.storage.getMetadata(name);if(!raw){continue;}
+   let c:{requestId:string;peer:string;at:number;body:{[key:string]:Json}};
+   try{c=JSON.parse(raw);}catch{await this.storage.deleteMetadata(name);continue;}
+   if(requestId&&c.requestId!==requestId)continue;
+   if(!c.body||typeof c.peer!=='string'||Date.now()-c.at>CONTROL_TTL){await this.storage.deleteMetadata(name);continue;}
+   try{await this.sendControl(c.requestId,c.peer,c.body);await this.storage.deleteMetadata(name);}catch{/* fica na fila para a próxima */}
+  }
+ }
+ // Reação (como no protótipo: segurar a mensagem). Vale na hora neste aparelho; o contato recebe cifrado.
+ // emoji vazio remove a reação.
+ async react(requestId:string,peer:string,target:ReactionTarget,emoji:string){
+  if(this.closed)throw new Error('Chat fechado.');
+  this.env.assertSession();
+  const r=validReaction({...target,emoji});if(!r)throw new Error('Reação inválida.');
+  if(r.from!==this.uid&&r.from!==peer)throw new Error('Mensagem de outra conversa.');
+  const row=await this.get(requestId,r.from,r.id);if(!row||row.requestId!==requestId)throw new Error('Mensagem não encontrada.');
+  await this.setReaction(requestId,r.from,r.id,this.uid,r.emoji);
+  await this.queueControl(requestId,peer,{receipt:[],reaction:r});
+ }
+ // Foto única recebida: baixa uma vez, marca como aberta e apaga o ponteiro (sem a chave não há como abrir de novo).
+ // Avisa quem mandou, que então tira o arquivo cifrado do servidor.
+ async openOnce(requestId:string,from:string,id:string){
+  if(this.closed)throw new Error('Chat fechado.');
+  const k=key(requestId,from,id);if(this.opening.has(k))throw new Error('Foto já está abrindo.');
+  this.opening.add(k);
+  try{
+   const row=await this.get(requestId,from,id);
+   if(!row||!row.once||row.from===this.uid||row.requestId!==requestId)throw new Error('Foto indisponível.');
+   if(row.opened||!row.media)throw new Error('Foto já aberta.');
+   const media=row.media,data=await this.downloadMedia(media);
+   row.opened=true;delete row.media;await this.save(row);
+   await this.queueControl(requestId,row.from,{receipt:[],opened:{id}});
+   return {data,name:media.name,mime:media.mime};
+  }finally{this.opening.delete(k);}
+ }
  private async uploadMedia(requestId:string|null,peer:string|null,devices:RemoteDevice[],file:{data:Uint8Array;name:string;mime:string},albumId:string|null){
   if(file.data.length>MEDIA_MAX||!file.data.length)throw new Error('Limite de arquivo: 2 MB.');
   const secret=await this.env.random(32),nonce=await this.env.random(24),mediaId=hex(await this.env.random(16));
@@ -227,14 +366,15 @@ export class ChatV3Runtime{
   return media;
  }
  // Envio de arquivo: o upload roda fora da fila, então mensagens de texto continuam saindo enquanto ele sobe.
- async sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null){
+ async sendMedia(requestId:string,peer:string,file:{data:Uint8Array;name:string;mime:string},albumId:string|null=null,once=false){
+  if(once&&(albumId||!mediaMime(file.mime).startsWith('image/')))throw new Error('Visualização única é só para fotos.');
   const devices=await this.exclusive(async()=>{
    const d=(await this.peerDevicesInternal(peer,requestId)).filter(x=>x.identity);
    if(!d.length)throw new Error('O contato ainda não abriu o FERV atualizado. Fotos e arquivos podem ser enviados depois que ele abrir; mensagens de texto já ficam na fila.');
    for(const x of d)await this.trust(peer,x);return d;
   });
   const media=await this.uploadMedia(requestId,peer,devices,file,albumId);
-  return this.exclusive(()=>this.sendInternal(requestId,peer,media.name,media));
+  return this.exclusive(()=>this.sendInternal(requestId,peer,once?'Foto':media.name,media,undefined,once));
  }
  albumUpload(albumId:string,file:{data:Uint8Array;name:string;mime:string}){return this.exclusive(async()=>{
   const m=await this.uploadMedia(null,null,[],file,albumId);
@@ -304,7 +444,7 @@ export class ChatV3Runtime{
     if(!sameIdentity(bundle.identity,remote.identity)||bundle.deviceId!==1)throw new Error('Identidade do bundle não confere.');
     await client.establishSession(addr,bundle);
    }
-   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id:row.id,requestId:row.requestId,from:this.uid,to:row.to,fromDevice:this.actor,toDevice:remote.deviceId,text:row.text,...(row.media?{media:row.media}:{}),...(row.reply?{reply:row.reply}:{})}));
+   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id:row.id,requestId:row.requestId,from:this.uid,to:row.to,fromDevice:this.actor,toDevice:remote.deviceId,...(row.once&&row.media?{text:ONCE_FALLBACK,once:row.media}:{text:row.text,...(row.media?{media:row.media}:{})}),...(row.reply?{reply:row.reply}:{})}));
    row.copies!.push({targetDevice:remote.deviceId,ciphertext,sent:false});await this.save(row);
   }
  }
@@ -356,18 +496,27 @@ export class ChatV3Runtime{
    if(!await this.verified(peer,remote))continue;
    const outcome=await client.processIncomingEnvelope({id:e.messageId,senderUserId:address(e.senderDevice).userId,senderDeviceId:1,ciphertext:bytesToBase64(Uint8Array.from(e.ciphertext,c=>c.charCodeAt(0))),timestamp:e.createdAt,serverTimestamp:e.createdAt,messageType:'ciphertext'});
    if(outcome.kind!=='processed')throw new Error('Mensagem não processada: '+outcome.kind+('reason' in outcome?' ('+outcome.reason+')':''));
-   const payload=JSON.parse(outcome.plaintext);
+   let payload:any;try{payload=JSON.parse(outcome.plaintext);}catch{payload=null;}
+   const context=!!payload&&typeof payload==='object'&&payload.v===3&&payload.id===e.messageId&&payload.requestId===requestId&&payload.from===peer&&payload.to===this.uid&&payload.fromDevice===e.senderDevice&&payload.toDevice===this.actor;
    // Confirmação de entrega (dois tiques): só marca mensagens minhas desta conversa enviadas para este contato.
-   if(payload.v===3&&Array.isArray(payload.receipt)&&payload.id===e.messageId&&payload.requestId===requestId&&payload.from===peer&&payload.to===this.uid&&payload.fromDevice===e.senderDevice&&payload.toDevice===this.actor){
-    for(const rid of payload.receipt.slice(0,200)){if(typeof rid!=='string'||!/^[a-f0-9]{32}$/.test(rid))continue;const own=await this.get(requestId,this.uid,rid);if(own&&own.to===peer&&own.status==='sent'){own.status='delivered';await this.save(own);}}
+   // O mesmo formato leva os avisos de controle (reação, foto única aberta); campos desconhecidos são ignorados.
+   if(context&&Array.isArray(payload.receipt)){
+    for(const rid of payload.receipt.slice(0,200)){if(typeof rid!=='string'||!HEX32.test(rid))continue;const own=await this.get(requestId,this.uid,rid);if(own&&own.to===peer&&own.status==='sent'){own.status='delivered';await this.save(own);}}
+    const reaction=validReaction(payload.reaction);
+    if(reaction&&(reaction.from===this.uid||reaction.from===peer)&&await this.get(requestId,reaction.from,reaction.id))await this.setReaction(requestId,reaction.from,reaction.id,peer,reaction.emoji);
+    const opened=payload.opened&&typeof payload.opened==='object'&&typeof payload.opened.id==='string'&&HEX32.test(payload.opened.id)?payload.opened.id as string:null;
+    if(opened){const own=await this.get(requestId,this.uid,opened);if(own&&own.once&&own.to===peer&&!own.opened){const media=own.media;own.opened=true;delete own.media;await this.save(own);if(media)await this.call('mediaRemove',{mediaId:media.mediaId}).catch(()=>{});}}
     await client.completeReceive(outcome.messageId);ack(e.messageId);continue;
    }
-   if(payload.v!==3||payload.id!==e.messageId||payload.requestId!==requestId||payload.from!==peer||payload.to!==this.uid||payload.fromDevice!==e.senderDevice||payload.toDevice!==this.actor||typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>MAX_TEXT||(payload.media!==undefined&&(!validPointer(payload.media)||payload.media.owner!==peer)))throw new Error('Contexto autenticado inválido.');
+   if(!context)throw new Error('Contexto autenticado inválido.');
+   // Corpo desconhecido ou inválido (versão mais nova do app, por exemplo): confirma e ignora, sem travar a fila.
+   const once=payload.once===undefined?undefined:validOnce(payload.once,peer)?payload.once as MediaPointer:null;
+   if(typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>MAX_TEXT||once===null||(payload.media!==undefined&&(!validPointer(payload.media)||payload.media.owner!==peer))){await client.completeReceive(outcome.messageId);ack(e.messageId);continue;}
    // SDK keeps decrypted receive work atomically with the ratchet until
    // completeReceive. History must persist before acknowledgement.
    const reply=validReply(payload.reply);
-   await this.save({id:e.messageId,requestId,from:peer,to:this.uid,text:payload.text,createdAt:e.createdAt,status:'received',...(payload.media?{media:payload.media}:{}),...(reply?{reply}:{})});
-   if(payload.media?.albumId)await this.storage.setMetadata('ferv.v3.album.'+payload.media.albumId+'.'+payload.media.mediaId,JSON.stringify(payload.media));
+   await this.save({id:e.messageId,requestId,from:peer,to:this.uid,text:once?'Foto':payload.text,createdAt:e.createdAt,status:'received',...(once?{media:once,once:true}:payload.media?{media:payload.media}:{}),...(reply?{reply}:{})});
+   if(!once&&payload.media?.albumId)await this.storage.setMetadata('ferv.v3.album.'+payload.media.albumId+'.'+payload.media.mediaId,JSON.stringify(payload.media));
    await client.completeReceive(outcome.messageId);ack(e.messageId);
    got.push(e.messageId);
   }catch(err){failure=failure??err;}}
@@ -375,11 +524,13 @@ export class ChatV3Runtime{
   const acks:Promise<unknown>[]=[];
   if(this.inboxV2)for(let x=0;x<ackIds.length;x+=50)acks.push(this.call('ackEnvelopes',{messageIds:ackIds.slice(x,x+50)}).catch(()=>{}));
   else for(const messageId of ackIds)acks.push(this.call('ackEnvelope',{messageId}).catch(()=>{}));
-  await Promise.all([...acks,got.length?this.sendReceipt(requestId,peer,got).catch(()=>{}):null]);
+  await Promise.all([...acks,got.length?this.sendControl(requestId,peer,{receipt:got}).catch(()=>{}):null]);
   if(failure&&!got.length&&!ackIds.length)throw failure;
  });}
- private async sendReceipt(requestId:string,peer:string,ids:string[]){
+ // Recibo e avisos de controle: cifrados para cada aparelho ativo do contato, sem notificação.
+ private async sendControl(requestId:string,peer:string,extra:{[key:string]:Json}){
   const client=this.requireClient(),devices=(await this.peerDevicesInternal(peer,requestId)).filter(d=>d.identity);
+  if(!devices.length)throw new Error('Contato sem aparelho pronto.');
   for(const remote of devices){
    await this.trust(peer,remote);
    const addr=address(remote.deviceId);
@@ -389,7 +540,7 @@ export class ChatV3Runtime{
     await client.establishSession(addr,bundle);
    }
    const id=hex(await this.env.random(16));
-   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id,requestId,from:this.uid,to:peer,fromDevice:this.actor,toDevice:remote.deviceId,text:'',receipt:ids}));
+   const ciphertext=await client.encryptMessage(addr,JSON.stringify({v:3,id,requestId,from:this.uid,to:peer,fromDevice:this.actor,toDevice:remote.deviceId,text:'',receipt:[],...extra}));
    // silent: sem notificação para o contato. Só com servidor novo (o antigo recusaria o campo).
    await this.call('sendEnvelope',{targetUid:peer,targetDevice:remote.deviceId,requestId,messageId:id,ciphertext,...(this.inboxV2?{silent:true}:{})});
   }

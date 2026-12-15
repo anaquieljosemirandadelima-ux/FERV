@@ -52,3 +52,20 @@ test('sem permissão de fotos pede acesso em vez de mostrar a grade', async () =
   await fireEvent.press(screen.getByText('Permitir acesso às fotos para ver as recentes'));
   expect(props.onAskPhotos).toHaveBeenCalled();
 });
+
+test('foto única: chave liga/desliga e mostra o estado', async () => {
+  const onToggleOnce = jest.fn();
+  const props = { onAction: jest.fn(), onPickRecent: jest.fn(), onAskPhotos: jest.fn(), onClose: jest.fn() };
+  const view = await render(<AttachPanel recents={recents} photosPermission="granted" {...props} once={false} onToggleOnce={onToggleOnce} />);
+  expect(screen.getByTestId('attach-once').props.accessibilityState).toEqual({ checked: false });
+  await fireEvent.press(screen.getByTestId('attach-once'));
+  expect(onToggleOnce).toHaveBeenCalledTimes(1);
+  await view.rerender(<AttachPanel recents={recents} photosPermission="granted" {...props} once onToggleOnce={onToggleOnce} />);
+  expect(screen.getByTestId('attach-once').props.accessibilityState).toEqual({ checked: true });
+  expect(screen.getByText('Próxima foto: visualização única')).toBeTruthy();
+});
+
+test('sem onToggleOnce (outras telas) não mostra a chave', async () => {
+  await setup().view;
+  expect(screen.queryByTestId('attach-once')).toBeNull();
+});

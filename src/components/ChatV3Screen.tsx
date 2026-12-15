@@ -11,7 +11,7 @@ import {GhostButton,PrimaryButton,PressScale,Screen,Sheet} from '@/components/ui
 import {Icon,type IconName} from '@/components/Icon';
 import {Enter} from '@/components/Motion';
 import {type ChatV3Runtime,type LocalChatMessage} from '@/lib/chatV3Runtime';
-import {type Reply} from '@/lib/chatV3Core';
+import {type Reply,HISTORY_PAGE,REACTIONS} from '@/lib/chatV3Core';
 import {chatRuntime,chatDevice,takeOverHere,DeviceReplacedError,setOpenConversation} from '@/lib/chatV3Session';
 import {sendDirect,receiveDirect} from '@/lib/p2pTransfer';
 import {type MediaPointer} from '@/lib/mediaCrypto';
@@ -38,7 +38,7 @@ import {C,F,T} from '@/theme';
 type Link={signingPublicKey:string;expiresAt:number};
 type Remote={device:RemoteDevice;verified:boolean;code:string};
 // Mensagem digitada que ainda não foi gravada no histórico cifrado (aparece na hora, como no WhatsApp).
-type Outgoing={key:string;text:string;createdAt:number;failed?:string;reply?:Reply;media?:{mime:string}};
+type Outgoing={key:string;text:string;createdAt:number;failed?:string;reply?:Reply;media?:{mime:string};once?:boolean};
 // Arquivos ainda subindo (por chave da bolha), para poder tentar de novo sem escolher outra vez.
 const pendingFiles=new Map<string,PickedMedia>();
 type Row={kind:'msg';row:LocalChatMessage}|{kind:'out';out:Outgoing};
@@ -46,10 +46,15 @@ const QUICK=['Oi! Tudo bem?','Bora se ver?','Onde você tá?'];
 const MAPS=/https:\/\/maps\.google\.com\/\?q=-?\d{1,2}\.\d+,-?\d{1,3}\.\d+/;
 // Só em memória (somem ao fechar o app): rascunho, última lista exibida e mensagens ainda saindo, por conversa.
 const drafts=new Map<string,string>(),shownRows=new Map<string,LocalChatMessage[]>(),outboxes=new Map<string,Outgoing[]>();
+// Quantas mensagens a conversa já mostra (cresce de HISTORY_PAGE em HISTORY_PAGE ao rolar para cima) e se há mais antigas.
+const pageLimits=new Map<string,number>(),olderLeft=new Map<string,boolean>();
+const REACTION_NAMES:{[e:string]:string}={'👍':'joinha','❤️':'coração','😂':'risada','😮':'surpresa','😢':'tristeza','🙏':'obrigado'};
+type Page={rows:LocalChatMessage[];more:boolean};
 function dayLabel(t:number){const d=new Date(t),now=new Date(),y=new Date();y.setDate(now.getDate()-1);if(d.toDateString()===now.toDateString())return 'Hoje';if(d.toDateString()===y.toDateString())return 'Ontem';return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'short'});}
 const hhmm=(t:number)=>new Date(t).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
 const rowTime=(r:Row)=>r.kind==='msg'?r.row.createdAt:r.out.createdAt;
 const rowKey=(r:Row)=>r.kind==='msg'?r.row.from+':'+r.row.id:r.out.key;
+function withReaction(map:LocalChatMessage['reactions'],who:string,emoji:string){const next={...(map??{})};if(emoji)next[who]=emoji;else delete next[who];return Object.keys(next).length?next:undefined;}
 
 // Conversa igual ao protótipo aprovado. Segurança: criptografia por aparelho; o aparelho do contato é confiado
 // automaticamente na primeira vez (como no WhatsApp). Se a chave mudar depois, o envio trava e a pessoa é avisada.
@@ -74,6 +79,13 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  const setDraft=useCallback((v:string)=>{setDraftState(v);if(v)drafts.set(id,v);else drafts.delete(id);},[id]);
  const putOutbox=useCallback((fn:(o:Outgoing[])=>Outgoing[])=>{setOutbox(o=>{const next=fn(o);if(next.length)outboxes.set(id,next);else outboxes.delete(id);return next;});},[id]);
  const showRows=useCallback((next:LocalChatMessage[])=>{shownRows.set(id,next);setRows(next);setHistoryReady(true);},[id]);
+ // Histórico paginado: só as últimas mensagens; rolar para cima carrega mais.
+ const limit=useRef(pageLimits.get(id)??HISTORY_PAGE),[more,setMore]=useState(()=>olderLeft.get(id)??false),[loadingOlder,setLoadingOlder]=useState(false);
+ const showPage=useCallback((p:Page)=>{showRows(p.rows);olderLeft.set(id,p.more);setMore(p.more);},[id,showRows]);
+ const page=useCallback((rt:ChatV3Runtime)=>rt.historyPage(id,limit.current),[id]);
+ // Só o banco local (sem rede): escrever, reagir e abrir a fila não esperam o servidor.
+ const localRef=useRef<Promise<{rt:ChatV3Runtime;peer:string}>|null>(null);
+ const [sel,setSel]=useState<{row:LocalChatMessage;top:number}|null>(null),[copyText,setCopyText]=useState(''),[onceNext,setOnceNext]=useState(false);
 
  useEffect(()=>{
   const g=++validity.current;let active=true;
@@ -85,7 +97,9 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   if(!uid||!id){setFatal('Conversa indisponível.');return;}
   // Em paralelo: confirmação da conversa no servidor, sessão criptográfica (reaproveitada) e histórico local.
   const contact=getAcceptedContact(id,uid).then(c=>{const other=c.from===uid?c.to:c.from;if(valid())setPeer(other);return other;});
-  const local=chatRuntime(uid).then(async rt=>{if(!valid())return rt;setRuntime(rt);const h=await rt.history(id);if(valid())showRows(h);return rt;});
+  const local=chatRuntime(uid).then(async rt=>{if(!valid())return rt;setRuntime(rt);const h=await rt.historyPage(id,limit.current);if(valid())showPage(h);return rt;});
+  const known=peerFromId(id,uid);
+  const localReady=known?local.then(rt=>({rt,peer:known})):promise;localReady.catch(()=>{});localRef.current=localReady;
   const dev=chatDevice(uid).then(d=>{if(valid())setDevice(d.deviceId);return d;});
   Promise.all([local,contact,dev]).then(([rt,other])=>{if(valid())resolve({rt,peer:other});}).catch(e=>{
    if(!valid())return;reject(e);
@@ -93,7 +107,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
    setFatal(friendlyError(e));
   });
   return()=>{active=false;++validity.current;directAbort.current?.abort();reject(new Error('Conversa fechada.'));};
- },[uid,id,retry,showRows]);
+ },[uid,id,retry,showPage]);
  useEffect(()=>{
   if(!peer)return;let live=true;
   // Cache do Firestore não derruba a conversa: só a resposta do servidor muda o estado.
@@ -118,8 +132,8 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   try{await rt.receive(id,other);}catch(e){failure=e;}
   // Mensagens na fila (contato ainda sem aparelho pronto ou rede caiu) saem sozinhas assim que der.
   try{await rt.flushPending(id);}catch(e){failure=failure??e;}
-  const history=await rt.history(id);
-  if(g===validity.current){showRows(history);setSynced(true);}
+  const history=await page(rt);
+  if(g===validity.current){showPage(history);setSynced(true);}
   if(failure)throw failure;
  }
  // Sincronização em segundo plano: nunca bloqueia o envio, nunca apaga a lista; se falhar, mostra um aviso discreto.
@@ -149,15 +163,16 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  // Envio: a bolha aparece na hora com relógio; só vira "enviada" depois que o servidor aceitou o envelope cifrado.
  // Cada toque é uma mensagem própria; o núcleo cifra e envia em fila, na ordem.
  async function deliver(item:Outgoing){
-  const r=readyRef.current,g=validity.current;if(!r)return;
+  const r=localRef.current,g=validity.current;if(!r)return;
   putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:undefined}:x));
   try{
-   const {rt,peer:other}=await r.promise;
+   // Só espera o banco local abrir: a mensagem é gravada (fila persistida) antes de sumir da caixa de saída da tela.
+   const {rt,peer:other}=await r;
    await rt.send(id,other,item.text,item.reply);
    // Já está no histórico local (relógio); a entrega roda em segundo plano e a tela atualiza quando terminar.
-   if(g===validity.current)showRows(await rt.history(id));
+   if(g===validity.current)showPage(await page(rt));
    putOutbox(o=>o.filter(x=>x.key!==item.key));
-   void rt.settled().then(()=>rt.history(id)).then(h=>{if(g===validity.current)showRows(h);}).catch(()=>{});
+   void rt.settled().then(()=>page(rt)).then(h=>{if(g===validity.current)showPage(h);}).catch(()=>{});
   }catch(e){putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:friendlyError(e)}:x));}
  }
  function send(text:string){
@@ -171,10 +186,11 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  async function loadRecents(ask:boolean){try{const a=await photoAccess(ask);setPhotos(a);if(a==='granted')setRecents(await recentPhotos(RECENT_COUNT));}catch{setPhotos('denied');}}
  useEffect(()=>{if(attach)void loadRecents(false);},[attach]);
  useEffect(()=>{if(!albumPick||!uid)return;return watchAlbums(uid,setMyAlbums,e=>setError(friendlyError(e)));},[albumPick,uid]);
- function sendFile(file:PickedMedia|null){
-  if(!file)return;setAttach(false);
+ function sendFile(file:PickedMedia|null,once=false){
+  if(!file)return;setAttach(false);setOnceNext(false);
+  const asOnce=once&&file.mime.startsWith('image/');
   // Igual ao texto: a bolha aparece na hora ("Enviando…") e vários arquivos podem subir ao mesmo tempo.
-  const item:Outgoing={key:'file:'+Date.now()+':'+Math.random().toString(36).slice(2),text:file.mime.startsWith('image/')?'Foto':file.mime.startsWith('audio/')?'Mensagem de voz':file.mime.startsWith('video/')?'Vídeo':file.name||'Arquivo',createdAt:Date.now(),media:{mime:file.mime}};
+  const item:Outgoing={key:'file:'+Date.now()+':'+Math.random().toString(36).slice(2),text:asOnce?'Foto · visualização única':file.mime.startsWith('image/')?'Foto':file.mime.startsWith('audio/')?'Mensagem de voz':file.mime.startsWith('video/')?'Vídeo':file.name||'Arquivo',createdAt:Date.now(),media:{mime:file.mime},...(asOnce?{once:true}:{})};
   pendingFiles.set(item.key,file);putOutbox(o=>[...o,item]);
   requestAnimationFrame(()=>list.current?.scrollToOffset({offset:0,animated:true}));
   void uploadFile(item);
@@ -183,14 +199,34 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
   const r=readyRef.current,g=validity.current,file=pendingFiles.get(item.key);if(!r||!file)return;
   putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:undefined}:x));
   try{
-   const {rt,peer:other}=await r.promise;const row=await rt.sendMedia(id,other,file);
-   if(g===validity.current)showRows(await rt.history(id));
+   const {rt,peer:other}=await r.promise;const row=await rt.sendMedia(id,other,file,null,!!item.once);
+   if(g===validity.current)showPage(await page(rt));
    pendingFiles.delete(item.key);putOutbox(o=>o.filter(x=>x.key!==item.key));
    if(row.error&&g===validity.current)setSyncError(row.error);
   }catch(e){putOutbox(o=>o.map(x=>x.key===item.key?{...x,failed:friendlyError(e)}:x));}
  }
+ // Reação: segurar a mensagem abre a barra de emojis; tocar no mesmo emoji (ou na reação embaixo do balão) remove.
+ async function react(row:LocalChatMessage,emoji:string){
+  setSel(null);const r=localRef.current,g=validity.current;if(!r)return;
+  const next=row.reactions?.[uid]===emoji?'':emoji;
+  // Na hora na tela; o banco e o contato seguem em seguida.
+  showRows(rows.map(x=>x.id===row.id&&x.from===row.from?{...x,reactions:withReaction(x.reactions,uid,next)}:x));
+  try{const {rt,peer:other}=await r;await rt.react(id,other,{id:row.id,from:row.from},next);if(g===validity.current)showPage(await page(rt));}
+  catch(e){if(g===validity.current)setError(friendlyError(e));}
+ }
+ // Foto única: baixa, mostra uma vez e o aparelho apaga o acesso; a bolha vira "Foto aberta".
+ function openOnce(row:LocalChatMessage){
+  setSel(null);
+  void act(async()=>{const rt=runtime!;const f=await rt.openOnce(id,row.from,row.id);setPreview({...f,once:true});showPage(await page(rt));});
+ }
+ async function loadOlder(){
+  if(!runtime||!more||loadingOlder)return;setLoadingOlder(true);const g=validity.current;
+  try{limit.current+=HISTORY_PAGE;pageLimits.set(id,limit.current);const p=await page(runtime);if(g===validity.current)showPage(p);}
+  catch(e){if(g===validity.current)setSyncError(friendlyError(e));}
+  finally{setLoadingOlder(false);}
+ }
  function onAttach(a:AttachAction){
-  if(a==='camera'||a==='gallery')void pickMedia(a).then(sendFile).catch(e=>setError(friendlyError(e)));
+  if(a==='camera'||a==='gallery')void pickMedia(a).then(f=>sendFile(f,onceNext)).catch(e=>setError(friendlyError(e)));
   else if(a==='album'){setAttach(false);setAlbumPick(true);}
   else {setAttach(false);setAskLocation(true);}
  }
@@ -237,20 +273,32 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
     {o.failed?<Pressable onPress={()=>void (o.media?uploadFile(o):deliver(o))} accessibilityRole="button"><Text style={st.retry}>Não enviada · {o.failed} · tocar para repetir</Text></Pressable>:null}
    </View></Enter></View>;}
   const row=item.row,mine=row.from===uid;
+  const reactionText=[...new Set(Object.values(row.reactions??{}))].join(''),reacted=!!reactionText;
   return <View>
   {showDay?<Text style={st.day}>{day}</Text>:null}
   <Enter kind={fresh?'up':'fade'} duration={fresh?260:1} style={[st.line,mine?{justifyContent:'flex-end'}:null]}>
-  <SwipeReply style={st.swipe} onReply={()=>startReply(row)}><View style={[st.bubble,mine?st.mine:st.theirs]}>
+  <SwipeReply style={st.swipe} onReply={()=>startReply(row)}><View style={reacted?{paddingBottom:20}:null}>
+  <Pressable onLongPress={e=>setSel({row,top:e.nativeEvent.pageY})} delayLongPress={350} onPress={row.once&&!mine&&!row.opened&&row.media?()=>openOnce(row):undefined} accessibilityHint="Segure para reagir">
+  {row.once?<View style={[st.once,row.opened?st.onceOpened:null]} accessibilityLabel={row.opened?'Foto aberta':mine?'Foto de visualização única enviada':'Foto de visualização única. Toque para ver'}>
+   <Icon name={row.opened?'eye':'img'} size={22} color="#FFFFFF" stroke={2}/>
+   <Text style={st.onceTitle}>{row.opened?'Foto aberta':'Foto · visualização única'}</Text>
+   {row.opened?null:<Text style={st.onceTitle}>{mine?(row.status==='pending'?'Enviando…':'Enviada'):'Toque para ver'}</Text>}
+   {row.opened?null:<Text style={st.onceSub}>Print bloqueado</Text>}
+   <View style={st.onceMeta}><Text style={st.onceTime}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':row.status==='delivered'?'checks':'check'} size={row.status==='delivered'?16:14} color="#E5E7EB" stroke={2.2}/>:null}</View>
+  </View>:<View style={[st.bubble,mine?st.mine:st.theirs]}>
    {row.reply?<View style={[st.quote,mine?st.quoteMine:null]}><Text style={st.quoteName} numberOfLines={1}>{row.reply.from===uid?'Você':name||'Contato'}</Text><Text style={st.quoteText} numberOfLines={2}>{row.reply.text}</Text></View>:null}
    {row.media?<View style={{gap:8}}><View style={st.fileRow}><View style={st.fileIcon}><Icon name={row.media.mime.startsWith('image/')?'img':row.media.mime.startsWith('audio/')?'mic':row.media.mime.startsWith('video/')?'video':'file'} size={20}/></View><View style={{flex:1}}><Text style={st.fileName} numberOfLines={1}>{row.media.name||'Arquivo'}</Text><Text style={st.fileMeta}>{Math.ceil(row.media.bytes/1024)} KB{row.media.transport==='p2p'?' · direto':''}</Text></View></View>
     <View style={st.fileActions}><SmallBtn label="Abrir" onPress={()=>void act(async()=>{const bytes=await runtime!.downloadMedia(row.media!);setPreview({data:bytes,name:row.media!.name,mime:row.media!.mime});})}/>
     {row.media.transport==='p2p'?<><SmallBtn label={mine?'Transmitir':'Receber'} onPress={()=>setDirectConfirm(row.media!.mediaId)}/><SmallBtn label="Apagar cópia" onPress={()=>void act(async()=>{await runtime!.removeDirectLocal(row.media!);setStatus('Cópia local apagada.');})}/></>:null}
     {mine&&row.media.transport!=='p2p'?<SmallBtn label="Remover do servidor" onPress={()=>void act(async()=>{await runtime!.removeMedia(row.media!);setStatus('Arquivo removido do servidor. Cópias salvas não são apagadas.');})}/>:null}</View>
     {directConfirm===row.media.mediaId?<View style={{gap:6}}><Text style={st.fileMeta}>O outro aparelho precisa estar com a conversa aberta. A conexão direta pode revelar seu IP ao contato.</Text><SmallBtn label="Confirmar conexão direta" onPress={()=>void transfer(row.media!,mine)}/></View>:null}</View>:null}
-   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} selectable onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':row.status==='delivered'?'checks':'check'} size={row.status==='delivered'?16:14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
+   {row.text?<View style={st.textRow}><Text style={[st.text,scale!==1?{fontSize:16*scale,lineHeight:22*scale}:null,MAPS.test(row.text)?st.link:null]} onPress={MAPS.test(row.text)?()=>{const m=row.text.match(MAPS);if(m)void Linking.openURL(m[0]);}:undefined}>{row.text}</Text><View style={st.meta}><Text style={[st.time,mine?{color:'#92400E'}:null]}>{hhmm(row.createdAt)}</Text>{mine?<Icon name={row.status==='pending'?'clock':row.status==='delivered'?'checks':'check'} size={row.status==='delivered'?16:14} color={row.status==='pending'?'#92400E':C.ink} stroke={2.2}/>:null}</View></View>:<View style={[st.meta,{alignSelf:'flex-end'}]}><Text style={st.time}>{hhmm(row.createdAt)}</Text></View>}
+  </View>}</Pressable>
+   {reacted?<Pressable onPress={()=>{if(row.reactions?.[uid])void react(row,row.reactions[uid]);}} style={[st.reaction,mine?{right:10}:{left:10}]} accessibilityRole="button" accessibilityLabel={row.reactions?.[uid]?'Remover reação '+row.reactions[uid]:'Reação '+reactionText}><Text style={st.reactionText}>{reactionText}</Text></Pressable>:null}
+   </View>
    {row.status==='pending'&&row.waiting&&!row.error?<Text style={st.waiting}>Vai ser entregue quando {name||'o contato'} abrir o FERV</Text>:null}
-   {row.status==='pending'&&row.error?<Pressable onPress={()=>void act(async()=>{await runtime!.retry(id,row.id);showRows(await runtime!.history(id));},false)} accessibilityRole="button"><Text style={st.waiting}>Tentando de novo… · tocar para enviar agora</Text></Pressable>:null}
-  </View></SwipeReply></Enter></View>;
+   {row.status==='pending'&&row.error?<Pressable onPress={()=>void act(async()=>{await runtime!.retry(id,row.id);showPage(await page(runtime!));},false)} accessibilityRole="button"><Text style={st.waiting}>Tentando de novo… · tocar para enviar agora</Text></Pressable>:null}
+  </SwipeReply></Enter></View>;
  }
  const empty=historyReady&&!data.length&&!blocked;
  return <Screen edges={['top','bottom']}>
@@ -278,7 +326,8 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  </View>
  {empty?<View style={{flex:1}}>{!fatal&&!replaced?<Enter kind="fade"><Text style={st.emptyChat}>Conversa protegida. Diga um oi! 👋</Text></Enter>:null}</View>
  :<FlatList ref={list} inverted data={data} keyExtractor={rowKey} renderItem={renderRow} style={{flex:1}} contentContainerStyle={st.messages} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" onScroll={onScroll} scrollEventThrottle={64} initialNumToRender={20} maxToRenderPerBatch={20} windowSize={11}
-   ListFooterComponent={!historyReady&&!fatal?<Text style={st.system}>Carregando mensagens…</Text>:undefined}/>}
+   onEndReached={()=>void loadOlder()} onEndReachedThreshold={0.4}
+   ListFooterComponent={(!historyReady||loadingOlder)&&!fatal?<Text style={[st.system,{marginVertical:8}]}>Carregando mensagens…</Text>:undefined}/>}
  {farFromEnd?<PressScale onPress={()=>list.current?.scrollToOffset({offset:0,animated:true})} label="Ir para o fim" style={st.toEnd}><View style={{transform:[{rotate:'-90deg'}]}}><Icon name="back" size={20} stroke={2.4}/></View></PressScale>:null}
  {canWrite?<View style={st.composerWrap}>
   {replyTo?<Enter kind="up" duration={160} style={st.replyBar}><View style={{flex:1}}><Text style={st.quoteName} numberOfLines={1}>Respondendo {replyTo.from===uid?'a você':name||'contato'}</Text><Text style={st.quoteText} numberOfLines={1}>{replyTo.text}</Text></View><PressScale onPress={()=>setReplyTo(null)} label="Cancelar resposta" style={st.replyX}><Icon name="x" size={16} stroke={2.4}/></PressScale></Enter>:null}
@@ -289,7 +338,7 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
    {draft.trim()?<Enter kind="pop"><PressScale onPress={()=>send(draft)} label="Enviar" style={st.sendBtn}><Icon name="send" size={22} stroke={2.2}/></PressScale></Enter>
    :<VoiceButton disabled={false} onError={setError} onSend={async f=>{sendFile(f);}}/>}
   </View>
-  {attach?<AttachPanel recents={recents} photosPermission={photos} onAction={onAttach} onPickRecent={rid=>void readRecent(rid).then(sendFile).catch(e=>setError(friendlyError(e)))} onAskPhotos={()=>{if(photos==='denied')void Linking.openSettings();else void loadRecents(true);}} onClose={()=>setAttach(false)}/>:null}
+  {attach?<AttachPanel recents={recents} photosPermission={photos} onAction={onAttach} once={onceNext} onToggleOnce={()=>setOnceNext(v=>!v)} onPickRecent={rid=>void readRecent(rid).then(f=>sendFile(f,onceNext)).catch(e=>setError(friendlyError(e)))} onAskPhotos={()=>{if(photos==='denied')void Linking.openSettings();else void loadRecents(true);}} onClose={()=>setAttach(false)}/>:null}
  </View>:null}
  </KeyboardAvoidingView>
  <Modal visible={showCodes} transparent animationType="slide" onRequestClose={()=>setShowCodes(false)}><Pressable style={st.sheetBg} onPress={()=>setShowCodes(false)}/><View style={st.sheet}><View style={st.grip}/><Text style={st.sheetTitle}>Código de segurança</Text><Text style={st.cardText}>Opcional: compare com {name} pessoalmente. Se os números forem iguais, ninguém está no meio da conversa. Se a chave do contato mudar, a conversa trava e avisa.</Text>{remotes.map(r=><Text key={r.device.deviceId} selectable style={st.code}>{r.code||'Sem chave publicada'}</Text>)}{!remotes.length?<Text style={st.cardText}>O contato ainda não ativou a conversa protegida.</Text>:null}<GhostButton title="Fechar" onPress={()=>setShowCodes(false)}/></View></Modal>
@@ -306,6 +355,22 @@ export function ChatV3Screen({id,onArchive}:{id:string;onArchive:()=>void}){
  <Sheet open={askLocation} onClose={()=>setAskLocation(false)} title="Enviar localização">
   <Text style={st.cardText}>Envia a sua localização exata de agora para {name||'o contato'}, só nesta conversa.</Text>
   <PrimaryButton title="Enviar localização atual" loading={busy} onPress={()=>void sendLocation()}/>
+ </Sheet>
+ <Modal visible={!!sel} transparent animationType="fade" onRequestClose={()=>setSel(null)}>
+  <Pressable style={st.selBg} onPress={()=>setSel(null)} accessibilityLabel="Fechar"/>
+  {sel?<View pointerEvents="box-none" style={[st.selWrap,{top:Math.max(80,sel.top-130),alignItems:sel.row.from===uid?'flex-end':'flex-start'}]}>
+   <Enter kind="pop" duration={160} style={st.reactBar}><View accessibilityRole="toolbar" accessibilityLabel="Reagir à mensagem" style={{flexDirection:'row'}}>{REACTIONS.map(e=>{const on=sel.row.reactions?.[uid]===e;return <Pressable key={e} onPress={()=>void react(sel.row,e)} style={[st.reactBtn,on?{backgroundColor:'#FEF3C7'}:null]} accessibilityRole="button" accessibilityLabel={'Reagir com '+REACTION_NAMES[e]} accessibilityState={{selected:on}}><Text style={st.reactEmoji}>{e}</Text></Pressable>;})}</View></Enter>
+   <Enter kind="rise" delay={40} style={st.selMenu}>
+    {sel.row.once&&sel.row.from!==uid&&!sel.row.opened&&sel.row.media?<Pressable onPress={()=>openOnce(sel.row)} style={({pressed})=>[st.menuItem,pressed?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="menuitem"><View style={st.menuIcon}><Icon name="eye" size={18}/></View><Text style={st.menuText}>Ver foto</Text></Pressable>:null}
+    <Pressable onPress={()=>{const r=sel.row;setSel(null);startReply(r);}} style={({pressed})=>[st.menuItem,pressed?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="menuitem"><View style={st.menuIcon}><Icon name="reply" size={18}/></View><Text style={st.menuText}>Responder</Text></Pressable>
+    {sel.row.text&&!sel.row.once&&!sel.row.media?<Pressable onPress={()=>{setCopyText(sel.row.text);setSel(null);}} style={({pressed})=>[st.menuItem,pressed?{backgroundColor:C.yellowSoft}:null]} accessibilityRole="menuitem"><View style={st.menuIcon}><Icon name="file" size={18}/></View><Text style={st.menuText}>Copiar texto</Text></Pressable>:null}
+   </Enter>
+  </View>:null}
+ </Modal>
+ <Sheet open={!!copyText} onClose={()=>setCopyText('')} title="Copiar texto">
+  <Text style={st.cardText}>Segure o texto abaixo para selecionar e copiar.</Text>
+  <ScrollView style={{maxHeight:320}}><Text selectable style={st.copyBox}>{copyText}</Text></ScrollView>
+  <GhostButton title="Fechar" onPress={()=>setCopyText('')}/>
  </Sheet>
  <MediaPreview value={preview} onClose={()=>setPreview(null)}/></Screen>;
 }
@@ -369,6 +434,21 @@ const st=StyleSheet.create({
  sheet:{backgroundColor:C.bg,borderTopLeftRadius:28,borderTopRightRadius:28,paddingHorizontal:20,paddingTop:12,paddingBottom:34,gap:12},
  grip:{alignSelf:'center',width:40,height:5,borderRadius:3,backgroundColor:C.borderStrong},
  sheetTitle:{fontFamily:F.heavy,fontSize:20,color:C.ink},
+ selBg:{position:'absolute',left:0,right:0,top:0,bottom:0,backgroundColor:'rgba(17,24,39,.35)'},
+ selWrap:{position:'absolute',left:12,right:12,gap:8},
+ reactBar:{backgroundColor:'#FFFFFF',borderRadius:30,paddingVertical:5,paddingHorizontal:6,shadowColor:'#111827',shadowOpacity:.22,shadowRadius:16,shadowOffset:{width:0,height:12},elevation:12},
+ reactBtn:{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center'},
+ reactEmoji:{fontSize:26,lineHeight:32},
+ selMenu:{width:220,padding:6,borderRadius:22,backgroundColor:C.bg,shadowColor:C.ink,shadowOpacity:.16,shadowRadius:22,shadowOffset:{width:0,height:8},elevation:10},
+ reaction:{position:'absolute',bottom:0,height:26,minWidth:32,paddingHorizontal:6,borderRadius:13,borderWidth:2,borderColor:'#FFFFFF',backgroundColor:'#F3F4F6',alignItems:'center',justifyContent:'center',shadowColor:'#111827',shadowOpacity:.15,shadowRadius:6,shadowOffset:{width:0,height:2},elevation:3},
+ reactionText:{fontSize:15,lineHeight:19},
+ once:{width:220,height:100,borderRadius:18,backgroundColor:'#111827',alignItems:'center',justifyContent:'center',gap:2,overflow:'hidden'},
+ onceOpened:{height:72,backgroundColor:'#374151'},
+ onceTitle:{fontFamily:F.regular,fontSize:14,color:'#FFFFFF'},
+ onceSub:{marginTop:4,fontFamily:F.regular,fontSize:11,color:'#D1D5DB'},
+ onceMeta:{position:'absolute',right:10,bottom:8,flexDirection:'row',alignItems:'center',gap:3},
+ onceTime:{fontFamily:F.regular,fontSize:11,color:'#E5E7EB'},
+ copyBox:{fontFamily:F.regular,fontSize:16,lineHeight:22,color:C.ink,padding:12,borderRadius:14,backgroundColor:C.field},
  code:{fontFamily:F.bold,fontSize:18,letterSpacing:1,color:C.ink,textAlign:'center',paddingVertical:8,backgroundColor:C.field,borderRadius:14,overflow:'hidden'},
 });
 
