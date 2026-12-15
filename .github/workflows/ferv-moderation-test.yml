@@ -19,4 +19,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - run: npx -y npm@11 ci --no-audit --no-fund
+        working-directory: server/chat-v3
       - run: node tests/chat-v3/moderation.smoke.cjs && node tests/chat-v3/deletion.smoke.cjs && node tests/chat-v3/http.smoke.cjs && node tests/chat-v3/vercel.smoke.cjs
