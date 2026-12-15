@@ -47,12 +47,12 @@ function VerifyQueue({moderator}:{moderator:string}){
  const [rows,setRows]=useState<PendingVerification[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false);
  async function load(){setBusy(true);setError('');try{setRows(await listPendingVerifications());}catch(e){setError(friendlyError(e));}finally{setBusy(false);setLoaded(true);}}
  useEffect(()=>{void load();},[]);
- async function decide(uid:string,approve:boolean){setBusy(true);setError('');try{await decideVerification(moderator,uid,approve);setRows(r=>r.filter(x=>x.uid!==uid));}catch(e){setError(friendlyError(e));}finally{setBusy(false);}}
+ async function decide(row:PendingVerification,approve:boolean){setBusy(true);setError('');try{await decideVerification(moderator,row,approve);setRows(r=>r.filter(x=>x.uid!==row.uid));}catch(e){setError(friendlyError(e));}finally{setBusy(false);}}
  return <View style={{gap:12}}>
   <Notice>Compare a selfie (com joinha) com as fotos do perfil. A selfie é apagada após a decisão.</Notice>
   <GhostButton title="Atualizar" onPress={()=>void load()}/>
   {busy?<Text style={T.small}>Carregando…</Text>:null}
-  {rows.map(r=><VerifyCard key={r.uid} row={r} self={r.uid===moderator} busy={busy} onDecide={a=>void decide(r.uid,a)}/>)}
+  {rows.map(r=><VerifyCard key={r.uid} row={r} self={r.uid===moderator} busy={busy} onDecide={a=>void decide(r,a)}/>)}
   {loaded&&!busy&&!rows.length?<Text style={T.small}>Nenhum pedido pendente.</Text>:null}
   {error?<Text style={[T.small,{color:C.danger}]}>{error}</Text>:null}
  </View>;
@@ -60,16 +60,21 @@ function VerifyQueue({moderator}:{moderator:string}){
 function VerifyCard({row,self,busy,onDecide}:{row:PendingVerification;self:boolean;busy:boolean;onDecide:(approve:boolean)=>void}){
   const { T } = useTheme(); const st = useSt();
  const [profile,setProfile]=useState<PublicProfile|null|undefined>(undefined),[photos,setPhotos]=useState<string[]>([]);
- useEffect(()=>{let live=true;void readProfile(row.uid).then(async p=>{if(!live)return;setProfile(p);const extra=await Promise.all((p?.photos??[]).map(s=>loadPhoto(row.uid,s).catch(()=>null)));if(live)setPhotos([...(p?.photoURL?[p.photoURL]:[]),...extra.filter((x):x is string=>!!x)]);}).catch(()=>{if(live)setProfile(null);});return()=>{live=false;};},[row.uid]);
+ // Mostra as fotos gravadas no pedido (as do momento do envio), não as atuais: o selo só vale para elas.
+ const slots=row.photos.join(',');
+ useEffect(()=>{let live=true;void readProfile(row.uid).then(p=>{if(live)setProfile(p);}).catch(()=>{if(live)setProfile(null);});
+  void Promise.all(row.photos.map(s=>loadPhoto(row.uid,s).catch(()=>null))).then(extra=>{if(live)setPhotos([...(row.photoURL?[row.photoURL]:[]),...extra.filter((x):x is string=>!!x),...(row.photoThumb?[row.photoThumb]:[])]);});
+  return()=>{live=false;};},[row.uid,slots,row.photoURL,row.photoThumb]);
  return <View style={st.card}>
   <Text style={T.title}>{profile?profile.displayName+', '+profile.age:profile===null?'Perfil indisponível':'Carregando…'}</Text>
   <Text style={T.small} selectable>Conta: {row.uid} · {new Date(row.createdAt).toLocaleString('pt-BR')}</Text>
   <View style={{flexDirection:'row',gap:8,flexWrap:'wrap'}}>
    <View style={{gap:4}}><Image source={{uri:row.selfie}} style={st.shot} contentFit="cover" accessibilityLabel="Selfie enviada"/><Text style={T.small}>Selfie</Text></View>
-   {photos.map((u,i)=><View key={i} style={{gap:4}}><Image source={{uri:u}} style={st.shot} contentFit="cover" accessibilityLabel={'Foto do perfil '+(i+1)}/><Text style={T.small}>Perfil {i+1}</Text></View>)}
+   {photos.map((u,i)=><View key={i} style={{gap:4}}><Image source={{uri:u}} style={st.shot} contentFit="cover" accessibilityLabel={'Foto do perfil '+(i+1)}/><Text style={T.small}>{row.photoThumb&&i===photos.length-1?'Card':'Perfil '+(i+1)}</Text></View>)}
   </View>
+  {row.legacy?<Notice>Pedido de versão antiga, sem as fotos gravadas. Recuse para a pessoa enviar de novo.</Notice>:null}
   {self?<Notice>Você não pode decidir o próprio pedido.</Notice>:<>
-   <PrimaryButton title="Aprovar e dar o selo" disabled={busy||!profile} onPress={()=>onDecide(true)}/>
+   <PrimaryButton title="Aprovar e dar o selo" disabled={busy||!profile||row.legacy} onPress={()=>onDecide(true)}/>
    <GhostButton title="Recusar" danger disabled={busy} onPress={()=>onDecide(false)}/></>}
  </View>;
 }

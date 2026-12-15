@@ -1,7 +1,8 @@
-import { collection, doc, getDocs, limit, onSnapshot, query, serverTimestamp, writeBatch, deleteDoc, type Timestamp } from 'firebase/firestore';
+import { collection, doc, getDocs, limit, onSnapshot, query, serverTimestamp, where, writeBatch, deleteDoc, Timestamp } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { db } from './firebase';
 import { isJpegDataUri } from './imageData';
+import { serverNow } from './serverClock';
 
 // Status 24 h: statuses/{uid} (índice só com a hora da última publicação) + statuses/{uid}/statusItems/{s1..s10}.
 // Só contatos aceitos leem (regras). Cada pessoa tem no máximo 10 posições: publicar a 11ª reaproveita a mais antiga.
@@ -42,8 +43,13 @@ function parse(slot: string, d: Record<string, unknown>): StatusItem | null {
   return { slot: slot as StatusSlot, kind, image: kind === 'image' && isJpegDataUri(d.image) ? d.image : null, text: String(d.text ?? ''), color: String(d.color ?? STATUS_COLORS[0]), createdAt: ms(d.createdAt) };
 }
 
+/** Início da janela de 24 h para a consulta. As regras exigem o filtro (createdAt > hora do servidor - 24 h);
+ *  5 min de folga cobrem relógio do celular atrasado (o item some 5 min antes do fim, nunca depois). */
+export const STATUS_SKEW_MS = 5 * 60 * 1000;
+export const statusSince = (now: number) => now - STATUS_MS + STATUS_SKEW_MS;
+
 export async function loadStatusItems(owner: string): Promise<StatusItem[]> {
-  const s = await getDocs(query(collection(db(), 'statuses', owner, 'statusItems'), limit(10)));
+  const s = await getDocs(query(collection(db(), 'statuses', owner, 'statusItems'), where('createdAt', '>', Timestamp.fromMillis(statusSince(serverNow()))), limit(10)));
   return s.docs.map((d) => parse(d.id, d.data())).filter((x): x is StatusItem => !!x);
 }
 

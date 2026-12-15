@@ -16,7 +16,7 @@ import { removeLike, respond, sendLike, sendRequest, setPrivateItem, watchRelati
 import type { PhotoSlot, PublicProfile } from '@/lib/profile';
 import { loadPhoto } from '@/lib/profilePhotos';
 import { recordView } from '@/lib/profileViews';
-import { loadNearbyPresence, type NearbySeen } from '@/lib/nearbyPresence';
+import { loadContactPresence, NO_SEEN, type NearbySeen } from '@/lib/nearbyPresence';
 import { seenText } from '@/lib/notificationState';
 import { VerifiedBadge } from '@/components/ProfileBadges';
 import { friendlyError } from '@/lib/errors';
@@ -32,7 +32,7 @@ export default function Pessoa() {
   const [menu, setMenu] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const likes = useRelations('likes', me), requests = useRelations('requests', me), favorites = usePrivateList('favorites', me);
   const lock = useRef(false), self = !!me && me === other, { width } = useWindowDimensions();
-  const [gallery, setGallery] = useState<string[]>([]), [page, setPage] = useState(0), [seen, setSeen] = useState<NearbySeen>({ online: false, lastSeen: null });
+  const [gallery, setGallery] = useState<string[]>([]), [page, setPage] = useState(0), [seen, setSeen] = useState<NearbySeen>(cached?.seen ?? NO_SEEN);
   const slots = (profile?.photos ?? []).join(',');
   // Galeria: foto do Google (se houver) + fotos salvas no perfil, lidas sob demanda.
   useEffect(() => {
@@ -43,10 +43,11 @@ export default function Pessoa() {
   }, [other, slots]);
   // Registra a visita (Quem viu seu perfil) uma vez por dia.
   useEffect(() => { if (me && other && !self && profile) void recordView(me, other); }, [me, other, self, !!profile]);
-  // Online / visto por último: só aparece se as regras liberarem (contato ou os dois no Perto).
+  // Online / visto por último: quem veio do Perto já traz o dado da busca (servidor); contato aceito lê direto
+  // (as regras só liberam para contatos). Leitura recusada mantém o que veio da busca.
   useEffect(() => {
     if (!other || self) return; let live = true;
-    const load = () => void loadNearbyPresence([other]).then((v) => { if (live && v[other]) setSeen(v[other]); });
+    const load = () => void loadContactPresence(other).then((v) => { if (live && v) setSeen(v); });
     load(); const t = setInterval(load, 60000);
     return () => { live = false; clearInterval(t); };
   }, [other, self]);

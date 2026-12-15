@@ -160,6 +160,25 @@ test('foto única: APK antigo só vê o aviso; o contato abre uma vez, a mídia 
  expect(JSON.stringify([...(await party('bob',net)).storage.data])).not.toContain(sent.media!.key);
 });
 
+test('foto única: se a remoção no servidor falhar, fica na fila persistente e sai na sincronização',async()=>{
+ const net=relay(),{rt:a,storage,transport}=await party('alice',net),{rt:b}=await party('bob',net);
+ const sent=await a.sendMedia(R,'bob',{data:Uint8Array.from([1,2,3,4]),name:'x.jpg',mime:'image/jpeg'},null,true);
+ await b.receive(R,'alice');await b.openOnce(R,'alice',sent.id);await b.settled();
+ // Servidor recusa a remoção (rede caiu no meio): o ponteiro some, mas o arquivo fica registrado para remover.
+ const call=transport.call;let fail=true;
+ transport.call=(async(op:string,actor:string|null,p:Record<string,any>)=>{if(op==='mediaRemove'&&fail)throw Object.assign(new Error('Sem rede'),{status:503});return call(op,actor,p);}) as typeof call;
+ await a.receive(R,'bob');
+ expect((await find(a,sent.id))?.opened).toBe(true);expect((await find(a,sent.id))?.media).toBeUndefined();
+ expect(net.removed).not.toContain(sent.media!.mediaId);
+ expect(storage.data.has('ferv.v3.rm.'+sent.media!.mediaId)).toBe(true);
+ // "App fechou e abriu": outra instância no mesmo banco reprocessa a fila ao sincronizar.
+ fail=false;
+ const {rt:again}=await party('alice',net,storage);
+ await again.flushPending();
+ expect(net.removed).toContain(sent.media!.mediaId);
+ expect(storage.data.has('ferv.v3.rm.'+sent.media!.mediaId)).toBe(false);
+});
+
 test('foto única não pode ser aberta por quem mandou',async()=>{
  const net=relay(),{rt:a}=await party('alice',net);await party('bob',net);
  const sent=await a.sendMedia(R,'bob',{data:Uint8Array.from([1,2,3]),name:'x.jpg',mime:'image/jpeg'},null,true);

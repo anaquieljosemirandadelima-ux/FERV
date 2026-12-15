@@ -15,7 +15,6 @@ import { useTabBarSpace } from '@/components/TabBar';
 import { distanceText, findNearby, removeLike, sendLike, type Nearby } from '@/lib/social';
 import { DEFAULT_FILTERS, availableFirst, chipFilter, filterNearby, type NearbyChip, type NearbyFilters } from '@/lib/discovery';
 import { cardPhoto, isAvailable, setAvailable } from '@/lib/profile';
-import { loadNearbyPresence, type NearbySeen } from '@/lib/nearbyPresence';
 import { serverNow } from '@/lib/serverClock';
 import { rememberPerson } from '@/lib/personCache';
 import { friendlyError } from '@/lib/errors';
@@ -43,7 +42,7 @@ export default function Perto() {
   const { C } = useTheme(); const st = useSt();
   const tabSpace = useTabBarSpace();
   const { user, profile, setProfile } = useAuth(), uid = user?.uid ?? '';
-  const [seen, setSeen] = useState<Record<string, NearbySeen>>({}), [availBusy, setAvailBusy] = useState(false), [, tickNow] = useState(0);
+  const [availBusy, setAvailBusy] = useState(false), [, tickNow] = useState(0);
   const router = useRouter();
   const discovery = useDiscovery(), { hash } = discovery;
   const [radius, setRadius] = useState<number>(DEFAULT_RADIUS), [filters, setFilters] = useState<NearbyFilters>(DEFAULT_FILTERS), [showFilters, setShowFilters] = useState(false);
@@ -70,15 +69,9 @@ export default function Perto() {
     return () => { active = false; };
   }, [uid, hash, radius, rev, discovery.revision, profile?.visible]);
 
-  // Bolinha online: lê só a presença de quem veio na busca; atualiza a cada minuto enquanto a lista existe.
-  const rowIds = rows.map((r) => r.uid).sort().join(',');
-  useEffect(() => {
-    setSeen({}); if (!rowIds) return;
-    let live = true;
-    const load = () => void loadNearbyPresence(rowIds.split(',')).then((v) => { if (live) setSeen(v); }).catch(() => {});
-    load(); const timer = setInterval(() => { load(); tickNow((t) => t + 1); }, 60000);
-    return () => { live = false; clearInterval(timer); };
-  }, [rowIds]);
+  // Bolinha online: vem do servidor junto com a busca (ele confere distância, bloqueio e preferência de presença).
+  // O relógio de 1 min só redesenha a grade ("Disponível agora" expira).
+  useEffect(() => { const timer = setInterval(() => tickNow((t) => t + 1), 60000); return () => clearInterval(timer); }, []);
   const available = !!profile && isAvailable(profile, serverNow());
   async function toggleAvailable(on: boolean) {
     if (!uid || !profile || availBusy) return; setAvailBusy(true); setError(null);
@@ -93,7 +86,7 @@ export default function Perto() {
 
   const all = hash && profile?.visible && !blocks.loading && !blocks.error ? filterNearby(rows, filters, blocks.ids) : [];
   const likedIds = new Set(likes.sent.map((x) => x.to));
-  const onlineIds = new Set(Object.entries(seen).filter(([, v]) => v.online).map(([k]) => k));
+  const onlineIds = new Set(rows.filter((r) => r.seen?.online).map((r) => r.uid));
   const people = availableFirst(chipFilter(all, chip, { online: onlineIds, favorites: favorites.ids, liked: likedIds, now: serverNow() }), serverNow());
   const busy = loading || discovery.loading || discovery.busy || blocks.loading;
   const err = discovery.error || error || likes.error || favorites.error || blocks.error;
@@ -164,8 +157,8 @@ export default function Perto() {
           return (
             <Enter kind="up" delay={Math.min(index, 12) * 40}>
               <Tile width={tileW} name={item.profile.displayName} photo={cardPhoto(item.profile)} distance={distance} liked={liked} fav={favorites.ids.includes(item.uid)}
-                online={!!seen[item.uid]?.online} available={isAvailable(item.profile, serverNow())} verified={item.profile.verified === true}
-                onOpen={() => { rememberPerson(item.uid, { profile: item.profile, distance }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item.uid } }); }}
+                online={!!item.seen?.online} available={isAvailable(item.profile, serverNow())} verified={item.profile.verified === true}
+                onOpen={() => { rememberPerson(item.uid, { profile: item.profile, distance, seen: item.seen }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item.uid } }); }}
                 onLike={() => void toggleLike(item.uid, liked)} />
             </Enter>
           );

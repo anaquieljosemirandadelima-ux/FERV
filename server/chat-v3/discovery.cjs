@@ -1,7 +1,7 @@
 'use strict';
 const {geohashQueryBounds,distanceBetween}=require('geofire-common');
 const HASH=/^[0123456789bcdefghjkmnpqrstuvwxyz]{5}([0123456789bcdefghjkmnpqrstuvwxyz]{4})?$/,UID=/^[A-Za-z0-9_-]{1,128}$/;
-const WINDOW=300000,MAX_AGE=86400000;
+const WINDOW=300000,MAX_AGE=86400000,ONLINE_MS=60000;
 function cellCenter(hash){
  if(typeof hash!=='string'||!/^[0123456789bcdefghjkmnpqrstuvwxyz]{1,9}$/.test(hash))throw Error('Invalid cell');
  let even=true,lat=[-90,90],lng=[-180,180];
@@ -15,6 +15,12 @@ function bounds(center,radius){return [...new Map(geohashQueryBounds(center,(rad
 function meters(center,target){
  if(target.geohash.length===9)return Math.max(5,Math.ceil(distanceBetween(center,cellCenter(target.geohash))*200)*5);
  return Math.max(1000,Math.ceil(distanceBetween(center,cellCenter(target.geohash.slice(0,6))))*1000);
+}
+// Online/visto por último para quem já passou pelos filtros da busca (distância, bloqueio, conta restrita).
+// Presença desligada (documento apagado ou visible:false) não devolve nada; só o horário, nunca local.
+function seenOf(d,time){
+ const t=d?.activeAt?.toMillis?.();if(d?.visible!==true||!Number.isFinite(t)||t>time+60000)return {};
+ return {online:d.online!==false&&time-t<ONLINE_MS,lastSeen:Math.floor(t)};
 }
 function discoveryService({auth,db,now=Date.now}){
  async function nearby(token,input){
@@ -36,10 +42,10 @@ function discoveryService({auth,db,now=Date.now}){
   const sorted=[...candidates].sort((a,b)=>a[1]-b[1]||a[0].localeCompare(b[0])).slice(0,150),rows=[];
   for(let i=0;i<sorted.length;i+=20){
    const permitted=await Promise.all(sorted.slice(i,i+20).map(async([other])=>{
-    const [user,profile,restriction,a,b,cell]=await db.getAll(db.doc('users/'+other),db.doc('profiles/'+other),db.doc('accountRestrictions/'+other),db.doc('users/'+uid+'/blocks/'+other),db.doc('users/'+other+'/blocks/'+uid),db.doc('discoveries/'+other));
+    const [user,profile,restriction,a,b,cell,presence]=await db.getAll(db.doc('users/'+other),db.doc('profiles/'+other),db.doc('accountRestrictions/'+other),db.doc('users/'+uid+'/blocks/'+other),db.doc('users/'+other+'/blocks/'+uid),db.doc('discoveries/'+other),db.doc('presence/'+other));
     if(!user.exists||profile.data()?.visible!==true||restriction.exists||a.exists||b.exists||!fresh(cell.data(),now()))return null;
     const target=cell.data(),km=distanceBetween(center,cellCenter(target.geohash));if(km>input.radius)return null;
-    return {uid:other,km:Math.max(5,Math.ceil(km/5)*5),m:meters(center,target)};
+    return {uid:other,km:Math.max(5,Math.ceil(km/5)*5),m:meters(center,target),...seenOf(presence.data(),now())};
    }));rows.push(...permitted.filter(Boolean));
   }
   const [user,profile,restriction,cell]=await db.getAll(...['users','profiles','accountRestrictions','discoveries'].map(n=>db.doc(n+'/'+uid)));
@@ -48,4 +54,4 @@ function discoveryService({auth,db,now=Date.now}){
  }
  return {nearby};
 }
-module.exports={discoveryService,cellCenter,fresh,bounds,meters};
+module.exports={discoveryService,cellCenter,fresh,bounds,meters,seenOf};

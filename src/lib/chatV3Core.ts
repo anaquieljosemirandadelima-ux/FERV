@@ -16,6 +16,7 @@ const MAX_TEXT=2000,ROTATION=2*86400000;
 // - idx: mensagens da conversa em ordem da mais nova para a mais antiga (tempo invertido), para paginar o histórico;
 // - pending: fila de envio (sobrevive a fechar o app), em ordem de criação;
 // - ctl: avisos de controle ainda não entregues (reação, foto única aberta);
+// - rm: arquivos cifrados (foto única já aberta) que ainda precisam sair do servidor; só saem da fila com a confirmação;
 // - react: reações de cada mensagem, separadas da linha da mensagem para não brigar com o reenvio.
 const T13=9999999999999;
 const pad13=(n:number)=>String(Math.max(0,Math.min(T13,Math.floor(n)))).padStart(13,'0');
@@ -26,6 +27,7 @@ const idxReady=(requestId:string)=>'ferv.v3.idxready.'+enc(requestId);
 const PENDING='ferv.v3.pending.',PENDING_READY='ferv.v3.pendingready';
 const pendingKey=(m:{requestId:string;id:string;createdAt:number})=>PENDING+enc(m.requestId)+'.'+pad13(m.createdAt)+'.'+m.id;
 const CONTROL='ferv.v3.ctl.',CONTROL_TTL=7*86400000;
+const REMOVE='ferv.v3.rm.';
 const reactKey=(requestId:string,from:string,id:string)=>'ferv.v3.react.'+enc(requestId)+'.'+from+'.'+id;
 const HEX32=/^[a-f0-9]{32}$/;
 export const HISTORY_PAGE=50;
@@ -307,6 +309,7 @@ export class ChatV3Runtime{
    const r=await this.resend(row);if(r.status==='sent')sent++;
   }
   await this.flushControls(requestId);
+  await this.flushRemovals();
   return sent;
  });}
  // Avisos de controle viajam cifrados como um recibo vazio ("receipt":[]): APKs antigos confirmam e ignoram.
@@ -314,6 +317,17 @@ export class ChatV3Runtime{
   const name=CONTROL+enc(requestId)+'.'+pad13(Date.now())+'.'+hex(await this.env.random(8));
   await this.storage.setMetadata(name,JSON.stringify({requestId,peer,at:Date.now(),body}));
   void this.exclusive(()=>this.flushControls(requestId)).catch(()=>{});
+ }
+ // Remove do servidor um arquivo da fila; só tira da fila quando o servidor confirmou (ou depois de 7 dias, quando já expirou lá).
+ private async removeQueued(mediaId:string){
+  const name=REMOVE+mediaId,raw=await this.storage.getMetadata(name);if(!raw)return false;
+  let at=0;try{at=Number(JSON.parse(raw).at)||0;}catch{/* registro velho: tenta remover mesmo assim */}
+  try{const r=await this.call<{removed?:boolean}>('mediaRemove',{mediaId});if(r&&r.removed===false)throw Error('Remoção não confirmada.');await this.storage.deleteMetadata(name);return true;}
+  catch{if(Date.now()-at>CONTROL_TTL)await this.storage.deleteMetadata(name);return false;}
+ }
+ private async flushRemovals(){
+  if(!this.client||!this.actor)return;
+  for await(const name of this.keys(REMOVE)){const id=name.slice(REMOVE.length);if(HEX32.test(id))await this.removeQueued(id);else await this.storage.deleteMetadata(name);}
  }
  private async flushControls(requestId?:string){
   if(!this.client||!this.actor)return;
@@ -505,7 +519,10 @@ export class ChatV3Runtime{
     const reaction=validReaction(payload.reaction);
     if(reaction&&(reaction.from===this.uid||reaction.from===peer)&&await this.get(requestId,reaction.from,reaction.id))await this.setReaction(requestId,reaction.from,reaction.id,peer,reaction.emoji);
     const opened=payload.opened&&typeof payload.opened==='object'&&typeof payload.opened.id==='string'&&HEX32.test(payload.opened.id)?payload.opened.id as string:null;
-    if(opened){const own=await this.get(requestId,this.uid,opened);if(own&&own.once&&own.to===peer&&!own.opened){const media=own.media;own.opened=true;delete own.media;await this.save(own);if(media)await this.call('mediaRemove',{mediaId:media.mediaId}).catch(()=>{});}}
+    if(opened){const own=await this.get(requestId,this.uid,opened);if(own&&own.once&&own.to===peer&&!own.opened){
+     // Primeiro a fila persistente de remoção, depois some o ponteiro: se a rede falhar, a remoção sai na próxima sincronização.
+     const media=own.media;if(media&&media.transport!=='p2p')await this.storage.setMetadata(REMOVE+media.mediaId,JSON.stringify({mediaId:media.mediaId,at:Date.now()}));
+     own.opened=true;delete own.media;await this.save(own);if(media)await this.removeQueued(media.mediaId);}}
     await client.completeReceive(outcome.messageId);ack(e.messageId);continue;
    }
    if(!context)throw new Error('Contexto autenticado inválido.');

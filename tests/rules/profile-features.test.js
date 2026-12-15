@@ -93,6 +93,12 @@ describe('galeria de fotos', () => {
     await assertFails(setDoc(doc(fs('bia'), 'profiles', 'ana', 'photos', 'p1'), { data: JPEG, updatedAt: serverTimestamp() }));
     await assertSucceeds(setDoc(doc(db, 'profiles', 'ana', 'photos', 'p1'), { data: JPEG, updatedAt: serverTimestamp() }));
   });
+  test('foto fora da lista do perfil não é lida por outra conta', async () => {
+    await signup('ana', { photos: ['p1'] }); await signup('bia');
+    await admin((x) => setDoc(doc(x, 'profiles', 'ana', 'photos', 'p2'), { data: JPEG, updatedAt: Timestamp.now() }));
+    await assertFails(getDoc(doc(fs('bia'), 'profiles', 'ana', 'photos', 'p2')));
+    await assertSucceeds(getDoc(doc(fs('ana'), 'profiles', 'ana', 'photos', 'p2')));
+  });
   test('perfil oculto esconde as fotos', async () => {
     await signup('ana', { photos: ['p1'] }); await signup('bia');
     await setDoc(doc(fs('ana'), 'profiles', 'ana', 'photos', 'p1'), { data: JPEG, updatedAt: serverTimestamp() });
@@ -102,8 +108,16 @@ describe('galeria de fotos', () => {
 });
 
 describe('selo verificado', () => {
-  async function pending(uid) {
-    await setDoc(doc(fs(uid), 'verificationRequests', uid), { selfie: JPEG, status: 'pending', createdAt: serverTimestamp() });
+  const snap = (extra = {}) => ({ photos: [], photoURL: null, photoThumb: null, ...extra });
+  async function pending(uid, extra = {}) {
+    await setDoc(doc(fs(uid), 'verificationRequests', uid), { selfie: JPEG, status: 'pending', createdAt: serverTimestamp(), ...snap(extra) });
+  }
+  async function approve(m, uid) {
+    let r; await admin(async (x) => { r = (await getDoc(doc(x, 'verificationRequests', uid))).data(); });
+    const b = writeBatch(m);
+    b.update(doc(m, 'verificationRequests', uid), { status: 'approved', selfie: null, reviewedBy: 'mod', reviewedAt: serverTimestamp(), createdAt: r.createdAt, photos: r.photos, photoURL: r.photoURL, photoThumb: r.photoThumb });
+    b.update(doc(m, 'profiles', uid), { verified: true });
+    return b.commit();
   }
   test('dono não liga o selo', async () => {
     await signup('ana');
@@ -111,9 +125,9 @@ describe('selo verificado', () => {
   });
   test('pedido: dono envia selfie; outra conta não lê nem envia; selfie inválida é recusada', async () => {
     await signup('ana'); await signup('bia');
-    await assertFails(setDoc(doc(fs('ana'), 'verificationRequests', 'ana'), { selfie: 'oi', status: 'pending', createdAt: serverTimestamp() }));
-    await assertFails(setDoc(doc(fs('ana'), 'verificationRequests', 'ana'), { selfie: JPEG, status: 'approved', createdAt: serverTimestamp() }));
-    await assertFails(setDoc(doc(fs('bia'), 'verificationRequests', 'ana'), { selfie: JPEG, status: 'pending', createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(fs('ana'), 'verificationRequests', 'ana'), { selfie: 'oi', status: 'pending', createdAt: serverTimestamp(), ...snap() }));
+    await assertFails(setDoc(doc(fs('ana'), 'verificationRequests', 'ana'), { selfie: JPEG, status: 'approved', createdAt: serverTimestamp(), ...snap() }));
+    await assertFails(setDoc(doc(fs('bia'), 'verificationRequests', 'ana'), { selfie: JPEG, status: 'pending', createdAt: serverTimestamp(), ...snap() }));
     await pending('ana');
     await assertSucceeds(getDoc(doc(fs('ana'), 'verificationRequests', 'ana')));
     await assertFails(getDoc(doc(fs('bia'), 'verificationRequests', 'ana')));
@@ -140,6 +154,47 @@ describe('selo verificado', () => {
     // Moderador não mexe em outros campos do perfil.
     await assertFails(updateDoc(doc(m, 'profiles', 'ana'), { verified: true, bio: 'x' }));
   });
+  test('pedido grava as fotos do perfil no envio; sem elas ou diferentes é recusado', async () => {
+    await signup('ana', { photos: ['p1'], photoThumb: JPEG });
+    const ref = doc(fs('ana'), 'verificationRequests', 'ana');
+    await assertFails(setDoc(ref, { selfie: JPEG, status: 'pending', createdAt: serverTimestamp() }));
+    await assertFails(setDoc(ref, { selfie: JPEG, status: 'pending', createdAt: serverTimestamp(), ...snap({ photoThumb: JPEG }) }));
+    await assertFails(setDoc(ref, { selfie: JPEG, status: 'pending', createdAt: serverTimestamp(), ...snap({ photos: ['p1'] }) }));
+    await assertSucceeds(setDoc(ref, { selfie: JPEG, status: 'pending', createdAt: serverTimestamp(), ...snap({ photos: ['p1'], photoThumb: JPEG }) }));
+  });
+  test('selo não liga se as fotos do perfil mudaram depois do pedido', async () => {
+    await signup('ana', { photos: ['p1'], photoThumb: JPEG }); await signup('mod');
+    await pending('ana', { photos: ['p1'], photoThumb: JPEG });
+    // Troca a miniatura depois de pedir (sem foto nova): a aprovação é recusada.
+    await updateDoc(doc(fs('ana'), 'profiles', 'ana'), { photoThumb: 'data:image/jpeg;base64,' + 'B'.repeat(400), updatedAt: serverTimestamp() });
+    const m = fs('mod', { fervModerator: true });
+    await assertFails(approve(m, 'ana'));
+    // Voltando às mesmas fotos, aprova.
+    await updateDoc(doc(fs('ana'), 'profiles', 'ana'), { photoThumb: JPEG, updatedAt: serverTimestamp() });
+    await assertSucceeds(approve(m, 'ana'));
+  });
+  test('moderador precisa reenviar as fotos e o horário do pedido que viu', async () => {
+    await signup('ana'); await signup('mod');
+    await pending('ana');
+    const m = fs('mod', { fervModerator: true }), b = writeBatch(m);
+    b.update(doc(m, 'verificationRequests', 'ana'), { status: 'approved', selfie: null, reviewedBy: 'mod', reviewedAt: serverTimestamp(), photos: ['p1'] });
+    b.update(doc(m, 'profiles', 'ana'), { verified: true });
+    await assertFails(b.commit());
+    const c = writeBatch(m);
+    c.update(doc(m, 'verificationRequests', 'ana'), { status: 'approved', selfie: null, reviewedBy: 'mod', reviewedAt: serverTimestamp(), createdAt: Timestamp.fromMillis(1000) });
+    c.update(doc(m, 'profiles', 'ana'), { verified: true });
+    await assertFails(c.commit());
+  });
+  test('foto nova com pedido pendente exige cancelar o pedido no mesmo lote', async () => {
+    await signup('ana', { photos: ['p1'] });
+    await pending('ana', { photos: ['p1'] });
+    const db = fs('ana');
+    await assertFails(setDoc(doc(db, 'profiles', 'ana', 'photos', 'p1'), { data: JPEG, updatedAt: serverTimestamp() }));
+    const b = writeBatch(db);
+    b.set(doc(db, 'profiles', 'ana', 'photos', 'p1'), { data: JPEG, updatedAt: serverTimestamp() });
+    b.delete(doc(db, 'verificationRequests', 'ana'));
+    await assertSucceeds(b.commit());
+  });
   test('conta sem claim não aprova; moderador não aprova o próprio pedido', async () => {
     await signup('ana'); await signup('mod'); await signup('bia');
     await pending('mod');
@@ -159,6 +214,12 @@ describe('selo verificado', () => {
     await assertSucceeds(updateDoc(ref, { bio: 'Oi', updatedAt: serverTimestamp() }));
     await assertFails(updateDoc(ref, { photos: ['p1', 'p2'], updatedAt: serverTimestamp() }));
     await assertFails(updateDoc(ref, { photoURL: 'https://example.com/a.jpg', updatedAt: serverTimestamp() }));
+    // Miniatura do card (Perto/Status) nova também exige tirar o selo; apagar a miniatura não.
+    await assertFails(updateDoc(ref, { photoThumb: JPEG, updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(ref, { photoThumb: JPEG, verified: false, updatedAt: serverTimestamp() }));
+    await admin((x) => updateDoc(doc(x, 'profiles', 'ana'), { verified: true }));
+    await assertFails(updateDoc(ref, { photoThumb: 'data:image/jpeg;base64,' + 'B'.repeat(400), updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(ref, { photoThumb: null, updatedAt: serverTimestamp() }));
     await assertFails(setDoc(doc(db, 'profiles', 'ana', 'photos', 'p1'), { data: JPEG, updatedAt: serverTimestamp() }));
     const b = writeBatch(db);
     b.update(ref, { photos: ['p1', 'p2'], verified: false, updatedAt: serverTimestamp() });
@@ -166,26 +227,21 @@ describe('selo verificado', () => {
     await assertSucceeds(b.commit());
     // Já verificado não abre pedido novo.
     await admin((x) => updateDoc(doc(x, 'profiles', 'ana'), { verified: true }));
-    await assertFails(setDoc(doc(db, 'verificationRequests', 'ana'), { selfie: JPEG, status: 'pending', createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(db, 'verificationRequests', 'ana'), { selfie: JPEG, status: 'pending', createdAt: serverTimestamp(), ...snap({ photos: ['p1', 'p2'] }) }));
   });
 });
 
 describe('presença (online / visto por último)', () => {
   const presence = (uid) => setDoc(doc(fs(uid), 'presence', uid), { visible: true, online: true, activeAt: serverTimestamp() });
-  test('quem aparece no Perto lê; sem descoberta de um dos lados não lê', async () => {
+  test('descoberta ativa não libera a leitura direta (quem está perto recebe pelo servidor, com distância)', async () => {
     await signup('ana'); await signup('bia');
     await presence('ana');
+    await discover('ana'); await discover('bia');
     await assertFails(getDoc(doc(fs('bia'), 'presence', 'ana')));
-    await discover('ana');
-    await assertFails(getDoc(doc(fs('bia'), 'presence', 'ana')));
-    await discover('bia');
-    await assertSucceeds(getDoc(doc(fs('bia'), 'presence', 'ana')));
   });
-  test('descoberta velha (mais de 24 h), bloqueio ou presença oculta escondem', async () => {
-    await signup('ana'); await signup('bia'); await signup('caio');
-    await presence('ana'); await discover('ana'); await discover('caio', Timestamp.fromMillis(Date.now() - 25 * 3600000));
-    await assertFails(getDoc(doc(fs('caio'), 'presence', 'ana')));
-    await discover('bia');
+  test('bloqueio ou presença oculta escondem do contato', async () => {
+    await signup('ana'); await signup('bia');
+    await presence('ana'); await accept('ana', 'bia');
     await admin((x) => setDoc(doc(x, 'users', 'bia', 'blocks', 'ana'), { createdAt: Timestamp.now() }));
     await assertFails(getDoc(doc(fs('bia'), 'presence', 'ana')));
     await admin((x) => deleteDoc(doc(x, 'users', 'bia', 'blocks', 'ana')));
@@ -240,6 +296,8 @@ describe('quem viu seu perfil', () => {
 });
 
 describe('status 24 h', () => {
+  // Um minuto de folga contra relógio adiantado no emulador (como o app faz com o relógio do servidor).
+  const since = () => Timestamp.fromMillis(Date.now() - 24 * 3600000 + 60000);
   function post(uid, slot, item) {
     const db = fs(uid), b = writeBatch(db);
     b.set(doc(db, 'statuses', uid), { updatedAt: serverTimestamp() });
@@ -253,9 +311,10 @@ describe('status 24 h', () => {
     await assertSucceeds(post('ana', 's2', { kind: 'text', image: null, text: 'Bora?', color: '#EC4899' }));
     await assertSucceeds(getDoc(doc(fs('bia'), 'statuses', 'ana')));
     await assertSucceeds(getDoc(doc(fs('bia'), 'statuses', 'ana', 'statusItems', 's1')));
-    await assertSucceeds(getDocs(query(collection(fs('bia'), 'statuses', 'ana', 'statusItems'), limit(10))));
+    await assertSucceeds(getDocs(query(collection(fs('bia'), 'statuses', 'ana', 'statusItems'), where('createdAt', '>', since()), limit(10))));
+    await assertSucceeds(getDocs(query(collection(fs('ana'), 'statuses', 'ana', 'statusItems'), limit(10))));
     await assertFails(getDoc(doc(fs('caio'), 'statuses', 'ana')));
-    await assertFails(getDocs(query(collection(fs('caio'), 'statuses', 'ana', 'statusItems'), limit(10))));
+    await assertFails(getDocs(query(collection(fs('caio'), 'statuses', 'ana', 'statusItems'), where('createdAt', '>', since()), limit(10))));
     await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'statuses', 'ana', 'statusItems', 's1')));
   });
   test('bloqueio esconde o status do contato', async () => {
@@ -275,6 +334,13 @@ describe('status 24 h', () => {
     await assertFails(post('ana', 's1', { createdAt: Timestamp.fromMillis(Date.now() + 86400000) }));
     await assertFails(setDoc(doc(fs('ana'), 'statuses', 'ana', 'statusItems', 's1'), { kind: 'image', image: JPEG, text: '', color: '#FACC15', createdAt: serverTimestamp() }));
     await assertFails(post('bia', 's1', {}).then(() => setDoc(doc(fs('bia'), 'statuses', 'ana', 'statusItems', 's1'), { kind: 'image', image: JPEG, text: '', color: '#FACC15', createdAt: serverTimestamp() })));
+  });
+  test('lista do contato exige filtro de 24 h', async () => {
+    await signup('ana'); await signup('bia'); await accept('ana', 'bia'); await post('ana', 's1', {});
+    const items = collection(fs('bia'), 'statuses', 'ana', 'statusItems');
+    await assertFails(getDocs(query(items, limit(10))));
+    await assertFails(getDocs(query(items, where('createdAt', '>', Timestamp.fromMillis(Date.now() - 48 * 3600000)), limit(10))));
+    await assertSucceeds(getDocs(query(items, where('createdAt', '>', since()), limit(10))));
   });
   test('item com mais de 24 h não é lido individualmente', async () => {
     await signup('ana'); await signup('bia'); await accept('ana', 'bia');

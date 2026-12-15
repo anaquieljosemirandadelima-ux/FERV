@@ -61,13 +61,19 @@ describe('galeria', () => {
     expect(plan.photos).toEqual(['p1']);
     expect(plan.thumb).toBe('mini');
   });
-  test('remover e reordenar não derruba o selo; apaga o documento removido', () => {
-    const plan = planGallery({ photoURL: null, photos: ['p1', 'p2', 'p3'] }, [{ kind: 'saved', slot: 'p3' }, { kind: 'saved', slot: 'p1' }]);
-    expect(plan.photos).toEqual(['p3', 'p1']);
+  test('remover foto que não é a primeira não derruba o selo; apaga o documento removido', () => {
+    const plan = planGallery({ photoURL: null, photos: ['p1', 'p2', 'p3'] }, [{ kind: 'saved', slot: 'p1' }, { kind: 'saved', slot: 'p3' }]);
+    expect(plan.photos).toEqual(['p1', 'p3']);
     expect(plan.deletes).toEqual(['p2']);
     expect(plan.dropsBadge).toBe(false);
-    expect(plan.thumbFromSlot).toBe('p3');
+    expect(plan.thumb).toBeUndefined();
     expect(plan.changed).toBe(true);
+  });
+  test('trocar a primeira foto refaz a miniatura do card e derruba o selo', () => {
+    const plan = planGallery({ photoURL: null, photos: ['p1', 'p2', 'p3'] }, [{ kind: 'saved', slot: 'p3' }, { kind: 'saved', slot: 'p1' }]);
+    expect(plan.photos).toEqual(['p3', 'p1']);
+    expect(plan.thumbFromSlot).toBe('p3');
+    expect(plan.dropsBadge).toBe(true);
   });
   test('sem mudança não grava nada; remover tudo apaga a miniatura', () => {
     expect(planGallery({ photoURL: 'g', photos: ['p1'] }, [{ kind: 'google', uri: 'g' }, { kind: 'saved', slot: 'p1' }]).changed).toBe(false);

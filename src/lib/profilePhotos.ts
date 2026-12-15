@@ -1,4 +1,4 @@
-import { deleteDoc, doc, getDoc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, getDocFromServer, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from './firebase';
 import { PHOTO_SLOTS, type PhotoSlot, type PublicProfile } from './profile';
 import { isJpegDataUri, shrinkToDataUri, THUMB_MAX_CHARS, THUMB_STEPS } from './imageData';
@@ -26,7 +26,7 @@ export type GalleryPlan = {
   thumb: string | null | undefined;
   /** Precisa gerar miniatura a partir de uma foto salva (a 1ª da galeria mudou). */
   thumbFromSlot: PhotoSlot | null;
-  /** Entrou foto nova ou mudou a foto do Google: o selo verificado cai (regra do Firestore). */
+  /** Entrou foto nova, mudou a foto do Google ou a miniatura do card vai ser refeita: o selo verificado cai (regra do Firestore). */
   dropsBadge: boolean;
   changed: boolean;
 };
@@ -57,7 +57,8 @@ export function planGallery(before: Pick<PublicProfile, 'photoURL' | 'photos'>, 
   if (!photos.length) thumb = old.length ? null : undefined;
   else if (firstChanged) { if (firstNewThumb) thumb = firstNewThumb; else thumbFromSlot = photos[0]; }
   const added = photos.some((s) => !old.includes(s)) || writes.length > 0;
-  const dropsBadge = added || photoURL !== (before.photoURL ?? null);
+  // Miniatura nova (mesmo gerada de foto já salva) também derruba: é ela que aparece no card do Perto/Status.
+  const dropsBadge = added || photoURL !== (before.photoURL ?? null) || typeof thumb === 'string' || thumbFromSlot !== null;
   const changed = dropsBadge || deletes.length > 0 || photos.join(',') !== old.join(',');
   return { photos, photoURL, writes, deletes, thumb, thumbFromSlot, dropsBadge, changed };
 }
@@ -76,7 +77,8 @@ export async function loadPhoto(uid: string, slot: PhotoSlot): Promise<string | 
   } catch (e) { if ((e as { code?: string }).code === 'permission-denied') return null; throw e; }
 }
 
-/** Grava galeria, ordem, miniatura e (se preciso) retira o selo, tudo num lote só. */
+/** Grava galeria, ordem, miniatura e (se preciso) retira o selo, tudo num lote só.
+ *  Pedido de verificação pendente é cancelado no mesmo lote: ele guardou as fotos antigas e não poderia mais ser aprovado. */
 export async function saveGallery(uid: string, before: Pick<PublicProfile, 'photoURL' | 'photos'>, items: GalleryItem[]) {
   const plan = planGallery(before, items);
   if (!plan.changed) return plan;
@@ -85,7 +87,10 @@ export async function saveGallery(uid: string, before: Pick<PublicProfile, 'phot
     const data = await loadPhoto(uid, plan.thumbFromSlot);
     thumb = data ? await shrinkToDataUri(data, 4000, 4000, THUMB_STEPS, THUMB_MAX_CHARS) : null;
   }
+  const request = doc(db(), 'verificationRequests', uid);
+  const pending = await getDocFromServer(request).then((s) => s.data()?.status === 'pending', () => false);
   const batch = writeBatch(db());
+  if (pending) batch.delete(request);
   batch.update(doc(db(), 'profiles', uid), {
     photos: plan.photos, photoURL: plan.photoURL, updatedAt: serverTimestamp(),
     ...(thumb !== undefined ? { photoThumb: thumb } : {}), ...(plan.dropsBadge ? { verified: false } : {}),

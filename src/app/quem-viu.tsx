@@ -62,7 +62,7 @@ export default function QuemViu() {
           const p = people[item.viewer]!, distance = recallPerson(item.viewer)?.distance;
           return (
             <Enter kind="rise" delay={Math.min(index, 10) * 30}>
-              <PressScale onPress={() => { rememberPerson(item.viewer, { profile: p, distance }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item.viewer } }); }} label={'Ver perfil de ' + p.displayName} style={st.row}>
+              <PressScale onPress={() => { rememberPerson(item.viewer, { profile: p, distance, seen: recallPerson(item.viewer)?.seen }); router.push({ pathname: '/pessoa/[uid]', params: { uid: item.viewer } }); }} label={'Ver perfil de ' + p.displayName} style={st.row}>
                 <Avatar uri={cardPhoto(p)} size={52} />
                 <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                   <View style={st.nameRow}><Text style={st.name} numberOfLines={1}>{p.displayName}</Text>{p.verified ? <VerifiedBadge size={18} /> : null}</View>

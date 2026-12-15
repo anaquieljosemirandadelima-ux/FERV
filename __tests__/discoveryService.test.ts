@@ -16,6 +16,22 @@ test('returns only eligible nearby IDs and distance bands, never raw cells',asyn
  const {service,auth}=setup();expect(await service.nearby('token',{radius:25})).toEqual({rows:[{uid:'bob',km:5,m:1000}]});expect(auth.verifyIdToken).toHaveBeenCalledWith('token',true);
  expect(geohashForLocation(cellCenter(hash),5)).toBe(hash);
 });
+test('devolve online/visto por último junto com cada resultado, respeitando presença desligada, bloqueio e conta restrita',async()=>{
+ const {service,map}=setup();
+ const at=(ms:number,extra={})=>({visible:true,online:true,activeAt:{toMillis:()=>ms},...extra});
+ map.set('presence/bob',at(now-20000));
+ for(const uid of ['blocked','reverse','restricted','far','hidden'])map.set('presence/'+uid,at(now));
+ expect(await service.nearby('token',{radius:25})).toEqual({rows:[{uid:'bob',km:5,m:1000,online:true,lastSeen:now-20000}]});
+ map.set('presence/bob',at(now-120000));
+ expect((await service.nearby('token',{radius:25})).rows[0]).toMatchObject({online:false,lastSeen:now-120000});
+ map.set('presence/bob',at(now-1000,{online:false}));
+ expect((await service.nearby('token',{radius:25})).rows[0]).toMatchObject({online:false,lastSeen:now-1000});
+ // Presença desligada: nem online nem horário.
+ map.set('presence/bob',{visible:false,activeAt:{toMillis:()=>now}});
+ expect((await service.nearby('token',{radius:25})).rows).toEqual([{uid:'bob',km:5,m:1000}]);
+ map.delete('presence/bob');
+ expect((await service.nearby('token',{radius:25})).rows).toEqual([{uid:'bob',km:5,m:1000}]);
+});
 test('rejects arbitrary location and unauthenticated or restricted callers',async()=>{
  const {service,map,auth}=setup();await expect(service.nearby('token',{radius:25,geohash:hash})).rejects.toThrow();
  map.set('accountRestrictions/alice',{});await expect(service.nearby('token',{radius:25})).rejects.toThrow();
