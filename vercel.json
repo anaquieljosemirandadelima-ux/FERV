@@ -49,6 +49,10 @@
       "destination": "/api/chat-v3?route=discovery-nearby"
     },
     {
+      "source": "/albums/counts",
+      "destination": "/api/chat-v3?route=album-counts"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

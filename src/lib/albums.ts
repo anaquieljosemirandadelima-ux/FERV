@@ -1,5 +1,6 @@
 import { addDoc, collection, deleteDoc, doc, getDocFromServer, limit, onSnapshot, query, serverTimestamp, setDoc, Timestamp, updateDoc, where } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
+import { chatV3Enabled, chatV3Url } from './chatV3Enabled';
 export const ALBUM_DAYS = [1,7,30] as const;
 export type Album = {id:string;owner:string;title:string;archived:boolean};
 export type AlbumShare = {id:string;owner:string;viewer:string;albumId:string;expiresAt:Timestamp};
@@ -35,3 +36,16 @@ export async function readSharedAlbum(id:string){
 }
 
 export function watchSharedAlbum(id:string,data:(a:Album|null)=>void,error:(e:Error)=>void){return onSnapshot(doc(db(),'albums',id),{includeMetadataChanges:true},s=>data(!s.metadata.fromCache&&s.exists()?({...s.data(),id:s.id} as Album):null),error);}
+
+/** Quantos itens cada álbum ativo do dono tem (só a contagem; o servidor não devolve nada do conteúdo cifrado). Null se indisponível. */
+export async function fetchAlbumCounts():Promise<Record<string,number>|null>{
+ const user=auth().currentUser;if(!chatV3Enabled||!chatV3Url.startsWith('https://')||!user)return null;
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+ try{
+  const r=await fetch(chatV3Url.replace(/\/$/,'')+'/albums/counts',{method:'POST',headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json'},body:'{}',signal:controller.signal,redirect:'error'});
+  if(!r.ok)return null;const body=await r.json() as {counts?:unknown};const c=body?.counts;
+  if(!c||typeof c!=='object'||Array.isArray(c))return null;
+  return Object.fromEntries(Object.entries(c as Record<string,unknown>).filter((e):e is [string,number]=>Number.isSafeInteger(e[1])&&(e[1] as number)>=0));
+ }catch{return null;}finally{clearTimeout(timer);}
+}
+export const itemsLabel=(n:number)=>n===0?'Nenhum item':n===1?'1 item':n+' itens';
