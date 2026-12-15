@@ -6,6 +6,7 @@ import { watchAllPreferences, type Preferences } from '@/lib/chat';
 import { useAuth } from '@/context/AuthProvider';
 import { usePrivateList, useRelations } from '@/components/SocialUI';
 import { ContactRow } from '@/components/ContactRow';
+import { StatusStrip } from '@/components/StatusStrip';
 import { Icon } from '@/components/Icon';
 import { Enter } from '@/components/Motion';
 import { PressScale, Screen } from '@/components/ui';
@@ -58,6 +59,7 @@ export default function Conversas() {
       <FlatList
         data={rows}
         keyExtractor={(r) => r.id}
+        ListHeaderComponent={!archived && !query && uid ? <StatusStrip uid={uid} contacts={others ? others.split(",") : []} /> : undefined}
         contentContainerStyle={{ paddingTop: 6, paddingBottom: tabSpace + 40 }}
         renderItem={({ item, index }) => {
           const other = otherParty(uid, item), p = prefs[item.id];

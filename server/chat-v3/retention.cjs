@@ -41,7 +41,7 @@ async function expirePushJob(db,ref,time){
 }
 // Existing visibility/presence windows also bound persisted location metadata.
 // Presença guarda só o horário (sem local): fica 30 dias para o "visto por último" não sumir depois de 5 minutos.
-const transientWindows={discoveries:{field:'updatedAt',age:86400000},presence:{field:'activeAt',age:30*86400000}};
+const transientWindows={discoveries:{field:'updatedAt',age:86400000},presence:{field:'activeAt',age:30*86400000},statuses:{field:'updatedAt',age:86400000}};
 async function expireTransient(db,ref,time){
  const [name,uid,...rest]=ref.path.split('/'),rule=transientWindows[name];
  if(!rule||!uid||rest.length)return false;
@@ -51,12 +51,25 @@ async function expireTransient(db,ref,time){
   tx.delete(ref);return true;
  });
 }
+// Perfil: status 24 h (statuses/{uid}/statusItems/{slot} e o índice statuses/{uid}) e "quem viu seu perfil"
+// (users/{uid}/profileViews/{id}, 7 dias). As regras já escondem o que passou do prazo; aqui o dado é apagado.
+const groupWindows={statusItems:{field:'createdAt',age:86400000,path:/^statuses\/[^/]+\/statusItems\/[^/]+$/},profileViews:{field:'at',age:7*86400000,path:/^users\/[^/]+\/profileViews\/[^/]+$/}};
+async function expireGroup(db,ref,time){
+ const name=ref.parent.id,rule=groupWindows[name];
+ if(!rule||!rule.path.test(ref.path))return false;
+ return db.runTransaction(async tx=>{
+  const snap=await tx.get(ref),at=snap.data()?.[rule.field]?.toMillis?.();
+  if(!Number.isFinite(at)||at>time-rule.age)return false;
+  tx.delete(ref);return true;
+ });
+}
 async function drainRetention(db,time=Date.now()){
  const q=[['media',db.collectionGroup('items').where('cleanupAt','<=',time),expireMedia],['p2p',db.collectionGroup('sessions').where('expiresAt','<=',time),expireSignal],['tokens',db.collection('chatV3PushTokens').where('expiresAt','<=',time),expireToken],['pushJobs',db.collection('chatV3PushJobs').where('createdAt','<=',time-PUSH_JOB_AGE),expirePushJob]];
  for(const [name,rule] of Object.entries(transientWindows))q.push([name,db.collection(name).where(rule.field,'<=',new Date(time-rule.age)),expireTransient]);
+ for(const [name,rule] of Object.entries(groupWindows))q.push([name,db.collectionGroup(name).where(rule.field,'<=',new Date(time-rule.age)),expireGroup]);
  // Returns how many expired records were removed, so callers can repeat within a budget.
  let removed=0;
  for(const [,query,fn] of q){const s=await query.limit(PAGE).get();for(const d of s.docs)if(await fn(db,d.ref,time))removed++;}
  return removed;
 }
-module.exports={expireMedia,expireSignal,expireToken,expirePushJob,expireTransient,drainRetention,PUSH_JOB_AGE};
+module.exports={expireMedia,expireSignal,expireToken,expirePushJob,expireTransient,expireGroup,drainRetention,PUSH_JOB_AGE};

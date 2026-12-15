@@ -22,7 +22,7 @@ async function erase(uid:string){
  await erasePeerPins(uid);
  await AsyncStorage.multiRemove([
   'ferv.presence.'+uid,'ferv.push.enabled.'+uid,'ferv.push.token.'+uid,
-  'ferv.push.synced.'+uid,'ferv:discovery-off:'+uid
+  'ferv.push.synced.'+uid,'ferv:discovery-off:'+uid,'ferv.statusMuted.'+uid
  ]);
  // Horários de "visto por último" de contatos guardados neste aparelho.
  const seen=(await AsyncStorage.getAllKeys()).filter(k=>k.startsWith('ferv.seen.'));if(seen.length)await AsyncStorage.multiRemove(seen);

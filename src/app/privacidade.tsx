@@ -26,7 +26,7 @@ export default function Privacidade(){
  <Section title="Visibilidade" card={false}>
   <ToggleRow label="Aparecer em Pessoas por perto" hint={profile?.visible?'Quem estiver perto pode ver seu perfil.':'Perfil oculto: ninguém te encontra.'} value={!!profile?.visible} disabled={saving} onChange={v=>run(async()=>{if(!user||!profile)return;await setVisibility(user.uid,v);setProfile({...profile,visible:v});})}/>
   
-  <ToggleRow label="Mostrar quando estou online" hint="Só para quem já conversa com você." value={presence} disabled={saving} onChange={v=>run(async()=>{if(!user)return;await setPresencePreference(user.uid,v);setPresence(v);})}/>
+  <ToggleRow label="Mostrar quando estou online" hint="Para seus contatos e para quem está perto de você." value={presence} disabled={saving} onChange={v=>run(async()=>{if(!user)return;await setPresencePreference(user.uid,v);setPresence(v);})}/>
   <ToggleRow label="Bloquear capturas de tela" hint="Sempre ligado nas conversas, álbuns e fotos protegidas." value disabled onChange={()=>{}} last/>
  </Section>
  <Section title="Modo discreto" card={false} delay={60}>

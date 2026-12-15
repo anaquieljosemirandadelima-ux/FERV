@@ -5,7 +5,7 @@
 const {randomUUID}=require('node:crypto');
 const validUid=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const PAGE=10,LEASE=10*60000,RETRY=60000;
-const rootNames=['chatV3Accounts','chatV3Challenges','chatV3Media','chatV3P2P','chatV3PushAccounts','chatV3Wake','chatV3Limits','discoveryLimits','chatV3CallInvites','chatV3CallSlots','chatKeys','discoveries','presence','profiles','users'];
+const rootNames=['chatV3Accounts','chatV3Challenges','chatV3Media','chatV3P2P','chatV3PushAccounts','chatV3Wake','chatV3Limits','discoveryLimits','chatV3CallInvites','chatV3CallSlots','chatKeys','discoveries','presence','profiles','users','statuses','verificationRequests'];
 const scans=[
  ['collection','likes','from'],['collection','likes','to'],
  ['collection','requests','from'],['collection','requests','to'],
@@ -13,7 +13,8 @@ const scans=[
  ['collection','chatV3PushTokens','uid'],['collection','chatV3PushJobs','actor'],['collection','chatV3PushJobs','target'],
  ['collection','chatV3Calls','caller'],['collection','chatV3Calls','callee'],
  ['collection','chatV3CallInvites','other'],
- ['group','inbox','senderUid'],['group','items','targetUid'],['group','sessions','targetUid'],['group','activity','actor']
+ ['group','inbox','senderUid'],['group','items','targetUid'],['group','sessions','targetUid'],['group','activity','actor'],
+ ['group','profileViews','viewer']
 ];
 const check=(x,m)=>{if(!x)throw Error(m);};
 function deletionWorker({db,auth,now=Date.now,enabled=false}){
@@ -38,7 +39,8 @@ function deletionWorker({db,auth,now=Date.now,enabled=false}){
   return kind==='inbox'?/^chatV3Accounts\/[^/]+\/devices\/[^/]+\/inbox\/[^/]+$/.test(path)
    :kind==='items'?/^chatV3Media\/[^/]+\/items\/[^/]+$/.test(path)
    :kind==='sessions'?/^chatV3P2P\/[^/]+\/sessions\/[^/]+$/.test(path)
-   :kind==='activity'?/^users\/[^/]+\/activity\/[^/]+$/.test(path):false;
+   :kind==='activity'?/^users\/[^/]+\/activity\/[^/]+$/.test(path)
+   :kind==='profileViews'?/^users\/[^/]+\/profileViews\/[^/]+$/.test(path):false;
  }
  async function removeMatch(uid,kind,doc){
   const path=doc.ref.path,p=path.split('/');
@@ -82,7 +84,7 @@ function deletionWorker({db,auth,now=Date.now,enabled=false}){
   // Tokens can be reassigned to a different UID. Recheck before deleting.
   await db.runTransaction(async tx=>{
    const s=await tx.get(doc.ref),d=s.data();if(!d)return;
-   const fields={likes:['from','to'],albums:['owner'],albumShares:['owner','viewer'],chatV3PushTokens:['uid'],chatV3PushJobs:['actor','target'],chatV3CallInvites:['other'],sessions:['targetUid'],activity:['actor']}[kind];
+   const fields={likes:['from','to'],albums:['owner'],albumShares:['owner','viewer'],chatV3PushTokens:['uid'],chatV3PushJobs:['actor','target'],chatV3CallInvites:['other'],sessions:['targetUid'],activity:['actor'],profileViews:['viewer']}[kind];
    check(fields,'Unexpected deletion collection');if(fields.some(k=>d[k]===uid))tx.delete(doc.ref);
   });
  }

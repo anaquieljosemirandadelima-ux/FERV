@@ -14,6 +14,8 @@ import { signOut } from '@/lib/googleSignIn';
 import { friendlyError } from '@/lib/errors';
 import { setVisibility,setPrivateItem } from '@/lib/social';
 import { usePrivateList,Feedback } from '@/components/SocialUI';
+import { VerifiedBadge } from '@/components/ProfileBadges';
+import { cardPhoto } from '@/lib/profile';
 import { C, F, R, S, T } from '@/theme';
 
 export default function Perfil() {
@@ -36,11 +38,13 @@ export default function Perfil() {
   const tags = [...profile.styles, ...profile.lookingFor, ...profile.interests];
 
   const signOutAll=()=>{ void (async()=>{await Promise.race([disablePush(user.uid).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,18000))]);await Promise.race([updatePresence(user.uid,false).catch(()=>{}),new Promise<void>(resolve=>setTimeout(resolve,1500))]);await signOut();})().catch(e=>setErr(friendlyError(e))); };
-  const go=(path:'/configuracoes'|'/editar-perfil'|'/privacidade'|'/seguranca-conversas'|'/moderacao')=>router.push(path);
+  const go=(path:'/configuracoes'|'/editar-perfil'|'/privacidade'|'/seguranca-conversas'|'/moderacao'|'/verificar-perfil'|'/quem-viu')=>router.push(path);
   const rows:{icon:IconName;label:string;onPress?:()=>void;toggle?:{value:boolean;onChange:(v:boolean)=>void};hint?:string}[]=[
     {icon:'edit',label:'Editar perfil',onPress:()=>go('/editar-perfil')},
+    {icon:'check',label:'Verificar perfil',hint:profile.verified?'Perfil verificado.':undefined,onPress:()=>go('/verificar-perfil')},
+    {icon:'eye',label:'Quem viu meu perfil',onPress:()=>go('/quem-viu')},
     {icon:'pin',label:'Aparecer em Pessoas por perto',hint:profile.visible?'Quem estiver perto pode ver seu perfil.':'Perfil oculto: ninguém te encontra.',toggle:{value:profile.visible,onChange:()=>void visibility()}},
-    {icon:'eye',label:'Mostrar quando estou online',hint:'Só para quem já conversa com você.',toggle:{value:presence,onChange:(v)=>{void setPresencePreference(user.uid,v).then(()=>setPresence(v)).catch(e=>setErr(friendlyError(e)));}}},
+    {icon:'eye',label:'Mostrar quando estou online',hint:'Para seus contatos e para quem está perto de você.',toggle:{value:presence,onChange:(v)=>{void setPresencePreference(user.uid,v).then(()=>setPresence(v)).catch(e=>setErr(friendlyError(e)));}}},
     ...(pushSupported()?[{icon:'bell' as IconName,label:'Notificações',toggle:{value:push,onChange:(v:boolean)=>{void (v?enablePush(user.uid):disablePush(user.uid)).then(()=>setPush(v)).catch(e=>setErr(friendlyError(e)));}}}]:[]),
     {icon:'prefs',label:'Configurações',onPress:()=>go('/configuracoes')},
     {icon:'lock',label:'Privacidade e segurança',onPress:()=>go('/privacidade')},
@@ -57,10 +61,10 @@ export default function Perfil() {
       <ScrollView contentContainerStyle={{ paddingHorizontal: S.xl, paddingBottom: tabSpace + 40, gap: S.lg }}>
         <Enter kind="up">
           <PressScale onPress={()=>router.push({pathname:'/pessoa/[uid]',params:{uid:user.uid}})} label="Ver meu perfil" style={st.card}>
-            {profile.photoURL ? <Image source={{ uri: profile.photoURL }} style={st.photo} contentFit="cover" transition={300} accessibilityLabel="Sua foto" />
+            {cardPhoto(profile) ? <Image source={{ uri: cardPhoto(profile)! }} style={st.photo} contentFit="cover" transition={300} accessibilityLabel="Sua foto" />
               : <View style={[st.photo, st.noPhoto]}><Icon name="user" size={40} color={C.muted} /></View>}
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={st.name} numberOfLines={1}>{profile.displayName}, {profile.age}</Text>
+              <View style={{flexDirection:'row',alignItems:'center',gap:6}}><Text style={[st.name,{flexShrink:1}]} numberOfLines={1}>{profile.displayName}, {profile.age}</Text>{profile.verified?<VerifiedBadge size={20}/>:null}</View>
               <Text style={st.link}>Ver meu perfil</Text>
             </View>
           </PressScale>

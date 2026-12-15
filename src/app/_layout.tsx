@@ -105,6 +105,9 @@ function Gate() {
         <Stack.Screen name="pessoa/[uid]" />
         <Stack.Screen name="solicitacoes" />
         <Stack.Screen name="configuracoes" />
+        <Stack.Screen name="verificar-perfil" />
+        <Stack.Screen name="quem-viu" />
+        <Stack.Screen name="status/[uid]" options={{ animation: reduced ? 'none' : 'fade' }} />
       </Stack.Protected>
       <Stack.Protected guard={__DEV__ || process.env.EXPO_PUBLIC_FERV_QA === '1'}>
         <Stack.Screen name="dev/anexos" />
